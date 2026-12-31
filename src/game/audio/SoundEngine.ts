@@ -308,7 +308,37 @@ class SoundEngineClass {
       }
       if (this.ctx && this.ambientWanted && !this.flightLoopOn) this.startAmbient();
     }
-    if (this.ctx?.state === 'suspended') void this.ctx.resume();
+    this.settle();
+  }
+
+  /** Why the whole mix is frozen right now, if it is. */
+  private readonly holds = new Set<'pause' | 'hidden'>();
+
+  /**
+   * Freeze every sound, and pick it up again where it left off.
+   *
+   * Nothing used to stop the engine note when the page went out of sight: put
+   * the phone in a pocket or switch to another tab and the aeroplane droned on
+   * from nowhere. Suspending the context stops the lot, one-shots included,
+   * without each loop needing to know. Two reasons can overlap — a paused
+   * flight in a hidden tab — so it only starts again once both are gone.
+   */
+  hold(reason: 'pause' | 'hidden', on: boolean): void {
+    if (on) this.holds.add(reason); else this.holds.delete(reason);
+    this.settle();
+  }
+
+  /**
+   * Put the context in the state the holds ask for.
+   *
+   * Asked for every time rather than only when `state` disagrees: a suspend is
+   * still in flight when a quick tap resumes, and iOS parks an interrupted
+   * context (a phone call) in a state of its own.
+   */
+  private settle(): void {
+    if (!this.ctx || this.ctx.state === 'closed') return;
+    const done = this.holds.size > 0 ? this.ctx.suspend() : this.ctx.resume();
+    void done.catch(() => undefined);
   }
 
   toggleMute(): boolean {

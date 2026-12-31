@@ -6,6 +6,8 @@ import { EconomyService } from '../../services/EconomyService';
 import { ContractService } from '../../services/ContractService';
 import { AircraftSprite } from '../entities/aircraft/AircraftSprite';
 import { fadeIn, fadeToScene } from '../utils/transitions';
+import { onGlass, plateButton } from '../utils/canvasUi';
+import { isTouchDevice } from '../utils/device';
 import { SoundEngine } from '../audio/SoundEngine';
 import { ensureSkyTextures, GLOW_TEX } from '../world/CloudSprites';
 import type { FlightState } from '../../types';
@@ -134,9 +136,10 @@ export class MenuScene extends Phaser.Scene {
       repeat: -1,
     });
 
+    const touch = isTouchDevice();
     this.add.text(cx, height * 0.295, '— Cargo pilots at the end of the world —', {
-      fontSize: '14px',
-      color: '#6a5a3a',
+      fontSize: touch ? `${onGlass(this, 12)}px` : '14px',
+      color: touch ? '#a08a5c' : '#6a5a3a',
       fontFamily: 'monospace',
       fontStyle: 'italic',
     }).setOrigin(0.5);
@@ -147,44 +150,27 @@ export class MenuScene extends Phaser.Scene {
     ruleGfx.lineBetween(cx - 160, height * 0.368, cx + 160, height * 0.368);
 
     // ── Buttons ─────────────────────────────────────────────────────────────
-    this.makeButton(cx, height * 0.45, 'NEW GAME', () => {
-      SaveService.deleteSave();
-      const save = SaveService.load();
-      save.world.settlements = EconomyService.initialise(window.gameData.settlements);
-      ContractService.maintainBoard(save);
-      SaveService.save(save.player, save.world);
-      // The backstory runs before the first flight — it is the setup for the
-      // walls, the gun trucks and why anyone pays a pilot at all — and then
-      // flight school, so the first contract is not also the first lesson.
-      fadeToScene(this, 'IntroScene', { next: 'FlightScene', lessonId: 'takeoff' });
-    });
-
-    if (SaveService.hasSave()) {
-      this.makeButton(cx, height * 0.54, 'CONTINUE', () => {
-        fadeToScene(this, 'MapScene');
-      });
-      // Replayable any time: the lessons are worth having again after a break
-      this.makeButton(cx, height * 0.63, 'FLIGHT SCHOOL', () => {
-        EventBus.emit('ui:open-flight-school');
-      });
-    } else {
-      // Not available yet — but still legible, and still the same shape as a
-      // button, rather than dark text lost against the mountains
-      for (const [y, label] of [[0.54, 'CONTINUE'], [0.63, 'FLIGHT SCHOOL']] as const) {
-        this.makeButton(cx, height * y, label, null);
-      }
-    }
-
-    // Replayable, so the setup is never lost behind a one-time cutscene
-    this.makeButton(cx, height * 0.72, 'THE STORY SO FAR', () => {
-      fadeToScene(this, 'IntroScene', { next: 'MenuScene' });
-    });
-
+    const hasSave = SaveService.hasSave();
     // Whose progress this is. Several people can share a browser.
     const pilot = ProfileService.ensureActive();
-    this.makeButton(cx, height * 0.81, `PILOT: ${pilot.name.toUpperCase()}`, () => {
-      EventBus.emit('ui:open-profiles');
-    });
+    const items: Array<[label: string, onClick: () => void]> = [
+      // Starting over sits below carrying on, and asks first: it used to be the
+      // top button, one careless tap from wiping the save
+      ...(hasSave ? [['CONTINUE', () => fadeToScene(this, 'MapScene')] as [string, () => void]] : []),
+      ['NEW GAME', () => { if (hasSave) this.confirmNewGame(); else this.newGame(); }],
+      // Replayable any time: the lessons are worth having again after a break.
+      // A new game opens with the first of them, so there is nothing to offer yet
+      ...(hasSave ? [['FLIGHT SCHOOL', () => EventBus.emit('ui:open-flight-school')] as [string, () => void]] : []),
+      // Replayable, so the setup is never lost behind a one-time cutscene
+      ['THE STORY SO FAR', () => fadeToScene(this, 'IntroScene', { next: 'MenuScene' })],
+      [`PILOT: ${pilot.name.toUpperCase()}`, () => EventBus.emit('ui:open-profiles')],
+    ];
+    // A phone has no use for the strapline bar along the foot: it is a name
+    // already on the screen, in type three millimetres wide
+    if (touch) { this.layOutForThumbs(items, cx, height); return; }
+    items.forEach(([label, onClick], i) => plateButton(
+      this, cx, height * (0.45 + 0.09 * i), label, onClick, { w: Math.max(210, label.length * 14 + 40) },
+    ));
 
     // ── Bottom status bar ───────────────────────────────────────────────────
     const barGfx = this.add.graphics();
@@ -365,59 +351,58 @@ export class MenuScene extends Phaser.Scene {
   }
 
   /**
-   * A menu button: a dark plate with a fine amber edge, so it reads over the
-   * sky, the glow or the mountains alike. `onClick` null draws it disabled.
-   * The whole plate is the target, not just the letters, and it lifts a
-   * little when the pointer is on it.
+   * The same buttons for a phone: one to press, and the rest in pairs under
+   * it. Five in a column left each of them 26 px tall.
    */
-  private makeButton(x: number, y: number, label: string, onClick: (() => void) | null): void {
-    const bw = Math.max(210, label.length * 14 + 40), bh = 40;
-    const bx = x - bw / 2, by = y - bh / 2;
-    const enabled = onClick !== null;
+  private layOutForThumbs(items: Array<[string, () => void]>, cx: number, height: number): void {
+    const h = Math.min(74, onGlass(this, 46)), size = onGlass(this, 14), gap = onGlass(this, 9);
+    const half = onGlass(this, 170);
+    const top = height * 0.4 + h / 2;
+    const [first, ...rest] = items;
+    plateButton(this, cx, top, first[0], first[1], { w: half * 2 + gap, h, size: onGlass(this, 16), kind: 'main' });
+    rest.forEach(([label, onClick], i) => plateButton(
+      this, cx + (i % 2 ? 1 : -1) * (half + gap) / 2, top + (1 + Math.floor(i / 2)) * (h + gap), label, onClick,
+      { w: half, h, size },
+    ));
+  }
 
-    const boxGfx = this.add.graphics();
-    const drawBox = (hover: boolean): void => {
-      boxGfx.clear();
-      boxGfx.fillStyle(0x070504, enabled ? 0.62 : 0.45);
-      boxGfx.fillRect(bx, by, bw, bh);
-      if (hover) {
-        boxGfx.fillStyle(0xffd080, 0.08);
-        boxGfx.fillRect(bx, by, bw, bh);
-        boxGfx.lineStyle(1, 0xffd080, 0.8);
-      } else {
-        boxGfx.lineStyle(1, enabled ? 0x7a6230 : 0x3a3220, enabled ? 0.6 : 0.5);
-      }
-      boxGfx.strokeRect(bx, by, bw, bh);
-      // Corner ticks — the instrument-panel look the rest of the UI has
-      if (enabled) {
-        boxGfx.lineStyle(1.5, hover ? 0xffd080 : 0xa88848, hover ? 1 : 0.7);
-        for (const [cx2, cy2, sx, sy] of [[bx, by, 1, 1], [bx + bw, by, -1, 1], [bx, by + bh, 1, -1], [bx + bw, by + bh, -1, -1]] as const) {
-          boxGfx.lineBetween(cx2, cy2, cx2 + sx * 7, cy2);
-          boxGfx.lineBetween(cx2, cy2, cx2, cy2 + sy * 7);
-        }
-      }
-    };
-    drawBox(false);
+  private newGame(): void {
+    SaveService.deleteSave();
+    const save = SaveService.load();
+    save.world.settlements = EconomyService.initialise(window.gameData.settlements);
+    ContractService.maintainBoard(save);
+    SaveService.save(save.player, save.world);
+    // The backstory runs before the first flight — it is the setup for the
+    // walls, the gun trucks and why anyone pays a pilot at all — and then
+    // flight school, so the first contract is not also the first lesson.
+    fadeToScene(this, 'IntroScene', { next: 'FlightScene', lessonId: 'takeoff' });
+  }
 
-    const text = this.add.text(x, y, label, {
-      fontSize: '22px',
-      color: enabled ? '#c8b888' : '#5a5038',
-      fontFamily: 'monospace',
-      fontStyle: 'bold',
+  /** Ask before throwing a save away. */
+  private confirmNewGame(): void {
+    const { width, height } = this.cameras.main;
+    const touch = isTouchDevice();
+    const w = touch ? onGlass(this, 430) : 560, h = touch ? onGlass(this, 176) : 210;
+    const type = (px: number): number => (touch ? onGlass(this, px) : Math.round(px * 1.25));
+    const btnH = touch ? Math.min(74, onGlass(this, 46)) : 44;
+
+    const plate = this.add.graphics();
+    plate.fillStyle(0x040302, 0.78).fillRect(0, 0, width, height);
+    plate.fillStyle(0x140f08, 1).fillRect((width - w) / 2, (height - h) / 2, w, h);
+    plate.fillStyle(0xffd080, 1).fillRect((width - w) / 2, (height - h) / 2, w, 3);
+    // Takes every press that is not on one of the two buttons
+    const shield = this.add.zone(width / 2, height / 2, width, height).setInteractive();
+    const title = this.add.text(width / 2, (height - h) / 2 + h * 0.18, 'Start over?', {
+      fontSize: `${type(18)}px`, color: '#ffd080', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
-    if (!enabled) return;
-
-    const hit = this.add.zone(x, y, bw, bh).setInteractive({ useHandCursor: true });
-    hit.on('pointerover', () => {
-      drawBox(true);
-      text.setStyle({ color: '#ffd080' });
-      this.tweens.add({ targets: text, scale: 1.04, duration: 120, ease: 'Sine.easeOut' });
-    });
-    hit.on('pointerout', () => {
-      drawBox(false);
-      text.setStyle({ color: '#c8b888' });
-      this.tweens.add({ targets: text, scale: 1, duration: 160, ease: 'Sine.easeOut' });
-    });
-    hit.on('pointerdown', () => { SoundEngine.click(); onClick(); });
+    const body = this.add.text(width / 2, (height - h) / 2 + h * 0.4, "This pilot's money, aircraft and map will be gone for good.", {
+      fontSize: `${type(13)}px`, color: '#e8d5b7', fontFamily: 'monospace', align: 'center', wordWrap: { width: w * 0.88 },
+    }).setOrigin(0.5);
+    const bw = w * 0.42, by = (height + h) / 2 - btnH / 2 - h * 0.09;
+    const ask = this.add.container(0, 0, [shield, plate, title, body]).setDepth(50);
+    ask.add([
+      plateButton(this, width / 2 - w * 0.23, by, 'Start over', () => this.newGame(), { w: bw, h: btnH, size: type(14), kind: 'danger' }),
+      plateButton(this, width / 2 + w * 0.23, by, 'Keep my game', () => ask.destroy(), { w: bw, h: btnH, size: type(14), kind: 'main' }),
+    ]);
   }
 }

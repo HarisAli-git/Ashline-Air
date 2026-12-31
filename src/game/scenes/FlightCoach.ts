@@ -64,6 +64,12 @@ interface Lesson {
   id: string;
   title: string;
   text: (c: CoachContext) => string;
+  /**
+   * The same lesson in one breath, for a phone. The full text ran to four
+   * lines there and hid the thing it was explaining; the control it is about
+   * glows instead (see TouchControls), so the words can be few.
+   */
+  touchText: (c: CoachContext) => string;
   keys?: string[];
   touchKeys?: string[];
   guide?: (c: CoachContext) => { lo: number; hi: number } | null;
@@ -83,20 +89,21 @@ const BASICS: Lesson[] = [
   {
     id: 'load', title: 'Loading',
     text: () => 'The crew is putting your cargo aboard. The engine cannot start until they are clear.',
+    touchText: () => 'The crew is putting your cargo aboard.',
     done: (_s, c) => c.loadingLeft <= 0,
   },
   {
     id: 'start', title: 'Start the engine',
     text: () => 'Turn it over. It coughs for a couple of seconds before it catches.',
-    keys: ['E'], touchKeys: ['▶ START'],
+    touchText: () => 'It coughs for a couple of seconds before it catches.',
+    keys: ['E'], touchKeys: ['START'],
     done: (_s, c) => c.engineRunning,
   },
   {
     id: 'throttle', title: 'Full power',
-    text: c => c.touch
-      ? 'Push the throttle lever on the left all the way up.'
-      : 'Hold W until the throttle is all the way open — THR, bottom right.',
-    keys: ['W'], touchKeys: ['LEVER ▲'],
+    text: () => 'Hold W until the throttle is all the way open — THR, bottom right.',
+    touchText: () => 'Slide the lever on the left all the way up.',
+    keys: ['W'], touchKeys: ['POWER ▲'],
     // Or you are already rolling fast or flying: a step that can never come
     // true must not hold the rest of the lesson
     done: s => s.throttle > 0.85 || s.altitude > 5,
@@ -104,7 +111,8 @@ const BASICS: Lesson[] = [
   {
     id: 'takeoff', title: 'Take off',
     text: c => `Let her roll. Once you pass ${c.vrKmh} km/h, raise the nose and she will fly.`,
-    keys: ['A'], touchKeys: ['NOSE UP'],
+    touchText: c => `Let her roll. Past ${c.vrKmh} km/h, lean on the top of the pad.`,
+    keys: ['A'], touchKeys: ['NOSE ▲'],
     done: s => s.altitude > 20,
   },
   {
@@ -113,21 +121,24 @@ const BASICS: Lesson[] = [
       ? (c.retractableGear ? 'Gear up. ' : '') + 'The flaps come up by themselves once you are flying — they got you off the ground; now they are only drag.'
       : (c.retractableGear ? 'Gear up, then flaps up a notch at a time. ' : 'Flaps up, a notch at a time. ')
         + 'They got you off the ground; now they are only drag. Watch the gauge swing them in.',
+    touchText: c => (c.autoFlaps
+      ? `${c.retractableGear ? 'Gear up. ' : ''}The flaps come up by themselves.`
+      : `${c.retractableGear ? 'Gear up, then flaps' : 'Flaps'} up, a notch at a time.`),
     keys: ['V'], touchKeys: ['FLAP ▲'],
     done: (s, c, t) => (!s.flapsDeployed && (!c.retractableGear || !s.gearDown)) || t > 25,
   },
   {
     id: 'climb', title: 'Climb to cruise',
-    text: c => c.touch
-      ? 'Climb into the green band, then ease the nose down to level off in it. Less throttle, less speed — at a quarter you will sink.'
-      : 'Climb into the green band, then ease the nose down with D to level off. Less throttle, less speed — at a quarter you will sink.',
+    text: () => 'Climb into the green band, then ease the nose down with D to level off. Less throttle, less speed — at a quarter you will sink.',
+    touchText: () => 'Climb into the green band, then ease the nose down to stay in it.',
     guide: () => CRUISE,
     done: (_s, _c, t, band) => band > 1.5 || t > 30,
   },
   {
     id: 'warp', title: 'Speed up time',
     text: () => 'Quiet stretches can be flown faster. Time warp turns itself off the moment something needs you.',
-    keys: ['T'], touchKeys: ['TIME ⏩'],
+    touchText: () => 'Skip through a quiet stretch. It stops by itself when something needs you.',
+    keys: ['T'], touchKeys: ['TIME'],
     done: (_s, c, t) => c.timeWarp > 1 || t > 9,
   },
 ];
@@ -135,31 +146,25 @@ const BASICS: Lesson[] = [
 const MOMENTS: Lesson[] = [
   {
     id: 'drop-again', title: 'Go round again', priority: 92,
-    text: c => (c.touch
-      ? 'You flew past them with crates still aboard. Tap TURN, come back round, and make another pass.'
-      : 'You flew past them with crates still aboard. Press R, come back round, and make another pass.')
-      + ' Each pass is another chance at the green.',
-    keys: ['R'], touchKeys: ['↺ TURN'],
+    text: () => 'You flew past them with crates still aboard. Press R, come back round, and make another pass. Each pass is another chance at the green.',
+    touchText: () => 'You flew past them with crates still aboard. Come round for another pass.',
+    keys: ['R'], touchKeys: ['TURN'],
     when: (_s, c) => !!c.drop && c.drop.cue === 'behind',
     done: (_s, c, t) => !c.drop || c.drop.cue !== 'behind' || t > 14,
   },
   {
     id: 'turn', title: 'Missed it? Turn round', priority: 95,
-    text: c => (c.touch
-      ? 'You flew past the strip. Tap TURN — the aeroplane comes round in a few seconds'
-      : 'You flew past the strip. Press R — the aeroplane comes round in a few seconds')
-      + ' and bleeds some speed doing it. Then line up and try again.',
-    keys: ['R'], touchKeys: ['↺ TURN'],
+    text: () => 'You flew past the strip. Press R — the aeroplane comes round in a few seconds and bleeds some speed doing it. Then line up and try again.',
+    touchText: () => 'You flew past the strip. Come round and line up again.',
+    keys: ['R'], touchKeys: ['TURN'],
     when: (_s, c) => c.overshot,
     done: (_s, c, t) => !c.overshot || t > 15,
   },
   {
     id: 'drop-release', title: 'Release', priority: 100,
-    text: c => (c.touch
-      ? 'Under the card: the dot is them, the line is where a crate lands now. Tap DROP as the dot comes in — the crate goes out by itself on the mark.'
-      : 'Under the card: the dot is them, the line is where a crate lands now. Press SPACE as the dot comes in — the crate goes out by itself on the mark.')
-      + ' The ticks count you in.',
-    keys: ['SPACE'], touchKeys: ['📦 DROP'],
+    text: () => 'Under the card: the dot is them, the line is where a crate lands now. Press SPACE as the dot comes in — the crate goes out by itself on the mark. The ticks count you in.',
+    touchText: () => 'Tap once as the dot comes in. The crate goes out by itself on the mark.',
+    keys: ['SPACE'], touchKeys: ['DROP'],
     when: (_s, c) => !!c.drop && c.drop.gapM !== null && (c.drop.cue === 'window' || c.drop.cue === 'release'),
     done: (_s, c, t) => !c.drop || c.drop.gapM === null || c.drop.got > 0 || c.drop.cue === 'late' || c.drop.cue === 'away' || t > 20,
   },
@@ -167,12 +172,14 @@ const MOMENTS: Lesson[] = [
     id: 'obstacle', title: 'Obstacle ahead', priority: 90,
     text: c => `A ${c.obstacle?.label.toLowerCase() ?? 'structure'}, ${Math.round(c.obstacle?.heightM ?? 0)} m tall. `
       + 'The chip at the top names what is ahead and how tall it is. Climb above it.',
+    touchText: c => `A ${c.obstacle?.label.toLowerCase() ?? 'structure'}, ${Math.round(c.obstacle?.heightM ?? 0)} m tall. Climb above it.`,
     when: (_s, c) => !!c.obstacle && !c.obstacle.pylon,
     done: (_s, c, t) => !c.obstacle || t > 12,
   },
   {
     id: 'traffic', title: 'Traffic', priority: 85,
     text: () => 'Another aircraft on your level. The TRAFFIC chip says which way to go — climb or descend and let them pass.',
+    touchText: () => 'Another aircraft on your level. Go the way the warning says.',
     when: (_s, c) => c.traffic,
     done: (_s, c) => !c.traffic,
   },
@@ -180,18 +187,21 @@ const MOMENTS: Lesson[] = [
     id: 'raiders', title: 'Raider ground', priority: 80,
     text: c => `${c.threat?.label ?? 'Guns'} ahead — they reach ${Math.round(c.threat?.ceilingM ?? 0)} m. `
       + 'Climb above that, or keep changing height so they cannot range you.',
+    touchText: c => `They reach ${Math.round(c.threat?.ceilingM ?? 0)} m. Climb above that, or keep changing height.`,
     when: (_s, c) => !!c.threat,
     done: (_s, c, t) => !c.threat || t > 14,
   },
   {
     id: 'power', title: 'Power lines', priority: 75,
     text: () => 'Pylons ahead, with cables strung between them. The cables are as solid as the pylons — stay above the tops.',
+    touchText: () => 'The cables are as solid as the pylons. Stay above the tops.',
     when: (_s, c) => !!c.obstacle && c.obstacle.pylon,
     done: (_s, c, t) => !c.obstacle || !c.obstacle.pylon || t > 12,
   },
   {
     id: 'drop-descend', title: 'Start down', priority: 70,
     text: () => 'You are past the guns now. Follow the arrows down into the green band and hold it there.',
+    touchText: () => 'You are past the guns. Follow the arrows into the green band.',
     when: (_s, c) => !!c.drop && c.drop.cue === 'descend',
     done: (_s, c, t) => !c.drop || c.drop.cue !== 'descend' || t > 18,
   },
@@ -199,25 +209,26 @@ const MOMENTS: Lesson[] = [
     id: 'drop-more', title: 'They need more', priority: 65,
     text: c => `${c.drop ? c.drop.need - c.drop.got : 'More'} more crate${c.drop && c.drop.need - c.drop.got === 1 ? '' : 's'} `
       + 'for them. Drop them close together — each lands a little further on.',
+    touchText: () => 'Drop the rest close together — each lands a little further on.',
     when: (_s, c) => !!c.drop && c.drop.got > 0 && c.drop.got < c.drop.need,
     done: (_s, c, t) => !c.drop || c.drop.got >= c.drop.need || t > 7,
   },
   {
     id: 'approach', title: 'Approach', priority: 60,
     text: c => c.autoFlaps
-      ? (c.touch
-        ? 'Home stretch. Lever back to about a third — the flaps come down by themselves as you slow; too fast, tap AIRBRAKE. Sit on the dotted green path down to the strip: two white, two red lights when you are on it.'
-        : 'Home stretch. Throttle back to about a third with S — the flaps come down by themselves as you slow; too fast, B for airbrakes. Sit on the dotted green path down to the strip: two white, two red lights when you are on it.')
-      : c.touch
-        ? 'Home stretch. Lever back to about a third and FLAP ▼ a notch at a time as you slow — too fast for flap, tap AIRBRAKE. Sit on the dotted green path down to the strip: two white, two red lights when you are on it.'
-        : 'Home stretch. Throttle back to about a third with S and F for flap a notch at a time as you slow — too fast for flap, B for airbrakes. Sit on the dotted green path down to the strip: two white, two red lights when you are on it.',
-    keys: ['S', 'F'], touchKeys: ['LEVER ▼', 'FLAP ▼'],
+      ? 'Home stretch. Throttle back to about a third with S — the flaps come down by themselves as you slow; too fast, B for airbrakes. Sit on the dotted green path down to the strip: two white, two red lights when you are on it.'
+      : 'Home stretch. Throttle back to about a third with S and F for flap a notch at a time as you slow — too fast for flap, B for airbrakes. Sit on the dotted green path down to the strip: two white, two red lights when you are on it.',
+    touchText: c => (c.autoFlaps
+      ? 'Power back to about a third and follow the dotted path down to the strip.'
+      : 'Power back to about a third, flaps a notch at a time, and follow the dotted path down.'),
+    keys: ['S', 'F'], touchKeys: ['POWER ▼', 'FLAP ▼'],
     when: (_s, c) => c.remainingKm < 2.8 && !c.landed,
     done: (s, c) => ((s.flapStage ?? 0) >= 2 && s.altitude < 45 && s.throttle < 0.6) || c.landed,
   },
   {
     id: 'land', title: 'Touch down', priority: 55,
     text: () => 'Hold her just off the strip and let the speed bleed away. Raise the nose a touch as the wheels meet the ground.',
+    touchText: () => 'Hold her just off the strip, then raise the nose a touch as the wheels meet it.',
     when: (s, c) => c.remainingKm < 1.2 && s.altitude < 45 && !c.landed,
     done: (_s, c) => c.landed,
   },
@@ -225,6 +236,7 @@ const MOMENTS: Lesson[] = [
     id: 'drop-call', title: 'People need supplies', priority: 50,
     text: () => 'The card top left says where they are, how far, and how many crates they need. '
       + 'Hold your height until it tells you to start down — the guns are between you and them until then.',
+    touchText: () => 'The card on the left says where. Hold your height until it says descend.',
     when: (_s, c) => !!c.drop && c.drop.cue === 'hold',
     done: (_s, c, t) => !c.drop || c.drop.cue !== 'hold' || t > 12,
   },
@@ -232,6 +244,7 @@ const MOMENTS: Lesson[] = [
     id: 'weather', title: 'Weather ahead', priority: 40,
     text: c => `${WEATHER_WORD[c.weatherAhead?.kind ?? ''] ?? 'Weather'} ahead. `
       + 'Storms ice you up and knock out instruments; sand chokes the engine. Go over, go round, or push through fast.',
+    touchText: c => `${WEATHER_WORD[c.weatherAhead?.kind ?? ''] ?? 'Weather'} ahead. Go over it, or push through fast.`,
     when: (_s, c) => !!c.weatherAhead && c.weatherAhead.kind !== 'cloudy',
     done: (_s, _c, t) => t > 8,
   },
@@ -325,7 +338,7 @@ export class FlightCoach {
     const keys = (c.touch ? l.touchKeys : l.keys) ?? [];
     return {
       title: l.title,
-      text: l.text(c),
+      text: (c.touch ? l.touchText : l.text)(c),
       // On automatic there is no flap key to press — do not show one
       keys: c.autoFlaps ? keys.filter(k => !FLAP_KEYS.includes(k)) : keys,
       guide: l.guide?.(c) ?? null,

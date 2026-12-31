@@ -21,20 +21,20 @@
 
 | Action | Keyboard | Touch |
 |---|---|---|
-| Throttle up / down | W / S | Throttle lever (left) |
-| Nose up / down | A / D | NOSE UP / NOSE DN |
+| Throttle up / down | W / S | POWER lever (left thumb) |
+| Nose up / down | A / D | Nose pad (right thumb): further from the middle pulls harder |
 | Start engine | E | START |
-| Flaps down / up | F / V | FLAP ▼ / FLAP ▲ |
+| Flaps down / up | F / V | ▼ / ▲ beside FLAP, once set to manual on the pause screen |
 | Landing gear | G | GEAR |
 | Airbrakes | B | AIRBRAKE |
 | Drop a supply crate | Space | DROP |
-| Turn around | R | TURN |
+| Turn around | R | TURN, or on the pause screen |
 | Speed up time | T | TIME |
 | Dump coolant (once per flight) | C | COOLANT |
-| Mute | M | |
-| Pause / abort | Esc | ☰ |
+| Mute | M | Sound, on the pause screen |
+| Pause / abort | Esc | Pause button (top right) |
 
-Flaps are automatic until you touch F or V. On a phone, play in landscape.
+Flaps are automatic until you touch F or V. On a phone, play in landscape; a button is on screen only while it is of use.
 
 ## Running it locally
 

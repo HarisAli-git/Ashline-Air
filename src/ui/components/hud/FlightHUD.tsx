@@ -5,6 +5,8 @@ import { press } from '../../../game/utils/controls';
 import { SaveService } from '../../../services/SaveService';
 import { useViewport } from '../../viewport';
 import { hudStyles, type HudStyles } from './hudStyles';
+import { DropMeter, VarioRibbon, WEATHER_LABEL } from './hudParts';
+import { TouchHUD } from './TouchHUD';
 import { TrainingPanel, TrainingDebrief } from './TrainingPanel';
 import { COOLANT_HOT } from '../../../game/entities/aircraft/Coolant';
 import type { HudPart } from '../../../game/training/lessons';
@@ -21,6 +23,11 @@ const GLOW_BOX: React.CSSProperties = {
   boxShadow: '0 0 0 1px rgba(255,208,128,0.85), 0 0 14px rgba(255,208,128,0.45)',
   borderRadius: 3, animation: 'aa-pulse 1.1s ease-in-out infinite',
 };
+
+/** A phone is not a small monitor: it gets its own HUD, not this one squeezed. */
+export function FlightHUD(): React.ReactElement {
+  return useViewport().isTouch ? <TouchHUD /> : <DesktopHUD />;
+}
 
 /**
  * The instrument panel was a slab.
@@ -42,7 +49,7 @@ const GLOW_BOX: React.CSSProperties = {
  *   3. Scale contrast carries the hierarchy the boxes used to: big numerals
  *      against 8 px labels.
  */
-export function FlightHUD(): React.ReactElement | null {
+function DesktopHUD(): React.ReactElement | null {
   const vp = useViewport();
   const state = useFlightState();
   const tutorial = useTutorial();
@@ -57,7 +64,7 @@ export function FlightHUD(): React.ReactElement | null {
 
   const compact = vp.isCompact;
   const styles = hudStyles(
-    vp.uiScale, compact, vp.isTouch, compact && (!!lesson || !!(tutorial?.training || tutorial?.coach)),
+    vp.uiScale, compact, compact && (!!lesson || !!(tutorial?.training || tutorial?.coach)),
   );
   // A lesson shows only the readouts it teaches; the cautions always show
   const show = (p: HudPart): boolean => !lessonHud || lessonHud.includes(p);
@@ -119,9 +126,9 @@ export function FlightHUD(): React.ReactElement | null {
             <Chip s={styles} tone="#ff4a3a"
               text={`TRAFFIC ${Math.abs(Math.round(status.trafficDeltaM))}m ${status.trafficDeltaM >= 0 ? '▲' : '▼'} — ${status.trafficAvoid === 1 ? 'CLIMB' : 'DESCEND'}`} />
           )}
-          {status.weatherAhead && (
+          {status.weatherAhead && WEATHER_LABEL[status.weatherAhead.kind] && (
             <Chip s={styles} tone={status.weatherAhead.kind === 'thunderstorm' ? '#ff8844' : '#88ccff'}
-              text={`${WEATHER_LABEL[status.weatherAhead.kind] ?? 'WEATHER'} ${status.weatherAhead.km.toFixed(1)}km`} />
+              text={`${WEATHER_LABEL[status.weatherAhead.kind]} ${status.weatherAhead.km.toFixed(1)}km`} />
           )}
           {status.underFire && (
             <Chip s={styles} tone={status.groundThreat && status.groundThreat.clearM > 200 ? '#ff4a3a' : '#ff8844'}
@@ -145,7 +152,7 @@ export function FlightHUD(): React.ReactElement | null {
 
       {/* ── The next drop site, while somebody is calling ────────────────── */}
       {status?.dropZone && show('drop') && (
-        <DropCard s={styles} zone={status.dropZone} compact={compact} touch={vp.isTouch} />
+        <DropCard s={styles} zone={status.dropZone} compact={compact} />
       )}
 
       {/* ── Left cluster: the two numbers you actually fly by ───────────── */}
@@ -178,8 +185,9 @@ export function FlightHUD(): React.ReactElement | null {
             * Shown when it is close enough to matter — near the ground, with
             * flap out, or slowing toward it — because that is the number an
             * approach is flown against, and it MOVES with every notch of flap.
+            * Not while she is parked, where it only read as an alarm.
             */}
-          {show('speed') && status && status.stallKmh > 0 && (state.altitude < 60 || state.flapsDeployed || speedKmh < status.stallKmh * 1.6) && (
+          {show('speed') && status && status.stallKmh > 0 && speedKmh > 20 && (state.altitude < 60 || state.flapsDeployed || speedKmh < status.stallKmh * 1.6) && (
             <div style={{
               ...styles.vs,
               color: speedKmh < status.stallKmh * 1.15 ? '#ff6a4a'
@@ -248,7 +256,7 @@ export function FlightHUD(): React.ReactElement | null {
         {warnTemp && <Mini s={styles} label="ENG" value={`${tempPct}%`} tone="#ff8844" />}
         {/* The charge, beside the reading it fixes — only while it could be used */}
         {warnTemp && status && (
-          <Mini s={styles} label="COOL" value={status.coolantLeft > 0 ? (vp.isTouch ? 'READY' : 'C') : 'USED'}
+          <Mini s={styles} label="COOL" value={status.coolantLeft > 0 ? 'C' : 'USED'}
             tone={status.coolantLeft > 0 ? '#88ccff' : '#5a5040'} />
         )}
         {warnHull && (
@@ -289,7 +297,7 @@ export function FlightHUD(): React.ReactElement | null {
             <FlapGauge scale={vp.uiScale} compact={compact} stage={state.flapStage ?? (flapsDeployed ? 2 : 0)}
               angle={state.flapAngle ?? 0} stops={status?.flaps?.stops ?? [0, 10, 20, 35]}
               limitKmh={status?.flaps?.limitKmh ?? null} nextLimitKmh={status?.flaps?.nextLimitKmh ?? null}
-              overspeed={!!status?.flaps?.overspeed} blownBack={!!status?.flaps?.blownBack} speedKmh={speedKmh} touch={vp.isTouch} />
+              overspeed={!!status?.flaps?.overspeed} blownBack={!!status?.flaps?.blownBack} speedKmh={speedKmh} />
           </div>
         )}
       </div>
@@ -301,9 +309,9 @@ export function FlightHUD(): React.ReactElement | null {
         * so they can never overlap).
         */}
       {lesson
-        ? <LessonCard view={lesson} scale={vp.uiScale} compact={compact} touch={vp.isTouch} />
+        ? <LessonCard view={lesson} scale={vp.uiScale} compact={compact} />
         : tutorial && (tutorial.training || tutorial.coach
-          ? <TrainingPanel lesson={tutorial} scale={vp.uiScale} compact={compact} touch={vp.isTouch} />
+          ? <TrainingPanel lesson={tutorial} scale={vp.uiScale} compact={compact} />
           : <div style={styles.tutorial}>{tutorial.text}</div>)}
       <TrainingDebrief scale={vp.uiScale} compact={compact} />
       <LessonDebrief scale={vp.uiScale} compact={compact} />
@@ -320,8 +328,8 @@ export function FlightHUD(): React.ReactElement | null {
  * down, you are in the band, drop now, too low. The green band drawn across
  * the sky is the same window, so the card and the world always agree.
  */
-function DropCard({ s, zone, compact, touch }: {
-  s: HudStyles; zone: DropZoneStatus; compact: boolean; touch: boolean;
+function DropCard({ s, zone, compact }: {
+  s: HudStyles; zone: DropZoneStatus; compact: boolean;
 }): React.ReactElement {
   const pallet = zone.method === 'pallet';
   const what = zone.kind === 'rooftop' ? (pallet ? 'block' : 'rooftop') : zone.kind === 'square' ? 'square' : '';
@@ -340,13 +348,13 @@ function DropCard({ s, zone, compact, touch }: {
       text: `▼ DESCEND to ${band}${zone.descentRate > 0.5 ? ` · ~${Math.round(zone.descentRate)} m/s` : ''}`,
       tone: '#ffd080', pulse: true,
     },
-    window: { text: `IN THE BAND · ${touch ? 'tap DROP' : 'SPACE'} to arm`, tone: '#9fe8b0' },
-    release: { text: touch ? 'PIN ON THEM · DROP NOW' : 'PIN ON THEM · SPACE', tone: '#b8ffc8', pulse: true },
+    window: { text: 'IN THE BAND · SPACE to arm', tone: '#9fe8b0' },
+    release: { text: 'PIN ON THEM · SPACE', tone: '#b8ffc8', pulse: true },
     low: { text: `▲ TOO LOW · climb to ${zone.lo} m`, tone: '#ff8844', pulse: true },
     late: { text: 'PAST THEM · release earlier next time', tone: '#8a7a5a' },
     away: {
       text: zone.need - zone.got > 1
-        ? `CRATE AWAY · ${touch ? 'tap DROP' : 'SPACE'} again to send the next`
+        ? 'CRATE AWAY · SPACE again to send the next'
         : 'CRATE AWAY · watch it down',
       tone: '#9fe8b0',
     },
@@ -397,72 +405,6 @@ function DropCard({ s, zone, compact, touch }: {
 }
 
 /**
- * The run-in, as a strip: the fixed line is where a crate would land if it
- * went now, and the marker is the people, sliding in from the right as you
- * close. Release when the marker is inside the green. It is readable from
- * several seconds out — which the world itself is not, because at cruise the
- * site crosses the whole screen in about a second.
- */
-function DropMeter({ s, zone }: { s: HudStyles; zone: DropZoneStatus }): React.ReactElement {
-  const BEHIND = 60, AHEAD = 420;          // metres shown either side of the aim point
-  const span = BEHIND + AHEAD;
-  const at = (m: number): number => Math.max(0, Math.min(100, ((m + BEHIND) / span) * 100));
-  const gap = zone.gapM ?? 0;
-  const inWindow = Math.abs(gap) <= zone.windowM;
-  const passed = gap < -zone.windowM;
-  const tone = inWindow ? '#b8ffc8' : passed ? '#6a5a3a' : '#ffd080';
-  const secs = zone.releaseIn ?? 0;
-  return (
-    <div style={s.meterWrap}>
-      <div style={s.meterTrack}>
-        <div style={{
-          ...s.meterWindow,
-          left: `${at(-zone.windowM)}%`, width: `${at(zone.windowM) - at(-zone.windowM)}%`,
-          opacity: inWindow ? 1 : 0.55,
-        }} />
-        <div style={{ ...s.meterAim, left: `${at(0)}%` }} />
-        <div style={{
-          ...s.meterMark, left: `${at(gap)}%`, background: tone, boxShadow: `0 0 6px ${tone}`,
-        }} />
-      </div>
-      <span style={{ ...s.meterRead, color: tone }}>
-        {inWindow ? 'NOW' : passed ? 'PAST' : secs > 9.5 ? '···' : `${secs.toFixed(1)}s`}
-      </span>
-    </div>
-  );
-}
-
-/** Plain names for what is standing in the way. */
-const WEATHER_LABEL: Record<string, string> = {
-  thunderstorm: '⛈ STORM',
-  dust_storm: '🌫 DUST',
-  blizzard: '❄ BLIZZARD',
-  fog: '🌫 FOG',
-  strong_winds: '💨 ROUGH AIR',
-  cloudy: '☁ CLOUD',
-};
-
-/** Vertical air movement as a ribbon growing from a centre line. */
-function VarioRibbon({ s, air, inThermal }: {
-  s: HudStyles; air: number; inThermal: boolean;
-}): React.ReactElement {
-  const t = Math.max(-1, Math.min(1, air / 5));
-  const tone = inThermal ? '#00ff88' : air > 0.3 ? '#9fe8b0' : air < -1.2 ? '#ff8844' : '#5a5040';
-  return (
-    <div style={s.varioRail} aria-label="air mass">
-      <div style={s.varioZero} />
-      <div style={{
-        ...s.varioFill,
-        background: tone,
-        boxShadow: inThermal ? `0 0 8px ${tone}` : 'none',
-        height: `${Math.abs(t) * 50}%`,
-        top: air >= 0 ? `${50 - Math.abs(t) * 50}%` : '50%',
-      }} />
-    </div>
-  );
-}
-
-/**
  * Where the flaps are, drawn as what they are: a section through the wing
  * with the flap hanging off its trailing edge at the real deflection.
  *
@@ -472,9 +414,9 @@ function VarioRibbon({ s, air, inThermal }: {
  * panel itself swings to it on its motor, so you can watch them travel. The
  * limit speed for what is out sits beside it, red when you are over it.
  */
-function FlapGauge({ scale, compact, stage, angle, stops, limitKmh, nextLimitKmh, overspeed, blownBack, speedKmh, touch }: {
+function FlapGauge({ scale, compact, stage, angle, stops, limitKmh, nextLimitKmh, overspeed, blownBack, speedKmh }: {
   scale: number; compact: boolean; stage: number; angle: number; stops: number[];
-  limitKmh: number | null; nextLimitKmh: number | null; overspeed: boolean; blownBack: boolean; speedKmh: number; touch: boolean;
+  limitKmh: number | null; nextLimitKmh: number | null; overspeed: boolean; blownBack: boolean; speedKmh: number;
 }): React.ReactElement {
   const n = (v: number): number => Math.round(v * scale);
   const target = stops[Math.max(0, Math.min(3, stage))] ?? 0;
@@ -523,13 +465,13 @@ function FlapGauge({ scale, compact, stage, angle, stops, limitKmh, nextLimitKmh
             borderBottom: i === stage ? `1px solid ${tone}` : '1px solid transparent',
           }}>{l}</span>
         ))}
-        {!touch && !compact && (
+        {!compact && (
           <span style={{ color: '#5a5040', marginLeft: n(4) }}>F▼ V▲</span>
         )}
       </div>
       {blownBack && (
         <div style={{ fontSize: n(8), color: '#ffd080', marginTop: n(1) }}>
-          held back — slow down · {touch ? 'AIRBRAKE' : 'B'} airbrake
+          held back — slow down · B airbrake
         </div>
       )}
       {!blownBack && nextTooFast && stage < 3 && angle > -1 && (

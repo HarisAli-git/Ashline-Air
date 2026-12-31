@@ -8,12 +8,10 @@
  * Bluetooth keyboard is not an either/or.
  */
 
-export type HeldControl = 'pitchUp' | 'pitchDown' | 'throttleUp' | 'throttleDown';
-export type PulseControl = 'engine' | 'gear' | 'flaps' | 'flapsUp' | 'airbrake' | 'coolant' | 'time' | 'mute' | 'abort' | 'drop' | 'turn';
+export type HeldControl = 'throttleUp' | 'throttleDown';
+export type PulseControl = 'engine' | 'gear' | 'flaps' | 'flapsUp' | 'flapsAuto' | 'airbrake' | 'coolant' | 'time' | 'abort' | 'drop' | 'turn';
 
-const held: Record<HeldControl, boolean> = {
-  pitchUp: false, pitchDown: false, throttleUp: false, throttleDown: false,
-};
+const held: Record<HeldControl, boolean> = { throttleUp: false, throttleDown: false };
 
 /** Pulses are consumed exactly once, the same contract as `JustDown`. */
 const pulses = new Set<PulseControl>();
@@ -26,9 +24,20 @@ const pulses = new Set<PulseControl>();
  */
 let throttleTarget: number | null = null;
 
+/**
+ * Where the thumb is on the nose pad: −1 full nose down, +1 full nose up, 0
+ * when nobody is touching it. A key is all or nothing; a thumb is not, so the
+ * pad gives you as much as you ask for — which is what makes holding a height
+ * band a lean rather than a string of taps.
+ */
+let pitch = 0;
+
 export const TouchInput = {
   setHeld(control: HeldControl, down: boolean): void { held[control] = down; },
   isHeld(control: HeldControl): boolean { return held[control]; },
+
+  setPitch(v: number): void { pitch = Math.min(1, Math.max(-1, v)); },
+  getPitch(): number { return pitch; },
 
   pulse(control: PulseControl): void { pulses.add(control); },
   /** True once per pulse, then false until the control is pressed again. */
@@ -48,5 +57,6 @@ export const TouchInput = {
     (Object.keys(held) as HeldControl[]).forEach(k => { held[k] = false; });
     pulses.clear();
     throttleTarget = null;
+    pitch = 0;
   },
 };

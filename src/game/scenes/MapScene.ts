@@ -4,14 +4,17 @@ import { SaveService } from '../../services/SaveService';
 import { ProgressionService } from '../../services/ProgressionService';
 import { DevService } from '../../services/DevService';
 import { EventBus } from '../utils/EventBus';
-import { fadeIn, fadeToScene } from '../utils/transitions';
+import { fadeIn, fadeToScene, isLeaving } from '../utils/transitions';
+import { notch, onGlass, plateButton } from '../utils/canvasUi';
+import { isTouchDevice } from '../utils/device';
 import { ensureSharedTextures } from '../entities/aircraft/render/AircraftPainter';
 import { SoundEngine } from '../audio/SoundEngine';
 import { distance, pixelsToKm } from '../utils/math';
 import type { SettlementDefinition } from '../../types';
 import { canOperate, fieldSummary } from '../../services/AirfieldService';
 import { BIOMES, biomeFor } from '../world/Biomes';
-import { maxRouteKm, routeBlock, GAMEPLAY_KM_PER_LORE_KM } from '../../services/RouteService';
+import { maxRouteKm, routeBlock, routeKmBetween, GAMEPLAY_KM_PER_LORE_KM } from '../../services/RouteService';
+import { schoolDone } from '../training/lessons';
 
 
 
@@ -28,6 +31,14 @@ export class MapScene extends Phaser.Scene {
   private motes: Mote[] = [];
   private t = 0;
 
+  private touch = false;
+  /** Canvas units per chart unit: 1 with a mouse, blown up for a thumb. */
+  private k = 1;
+  /** Where each place is drawn. */
+  private spots: Record<string, { x: number; y: number }> = {};
+  /** On a phone: the buttons down the right-hand side, and what the edges leave. */
+  private thumb = { w: 0, h: 0, gap: 0, left: 0, side: 0, foot: 0 };
+
   constructor() {
     super({ key: 'MapScene' });
   }
@@ -40,11 +51,15 @@ export class MapScene extends Phaser.Scene {
     ensureSharedTextures(this);
     this.motes = [];
     this.t = 0;
+    this.tooltip = null;
+    this.tooltipFor = null;
 
     const save = SaveService.get();
     const settlements: SettlementDefinition[] = window.gameData.settlements;
     const unlocked = save.player.unlockedSettlementIds;
 
+    this.touch = isTouchDevice();
+    this.placeChart(width, height, settlements);
     this.drawTerrain(width, height);
     this.drawTerritories(settlements, unlocked);
 
@@ -58,7 +73,8 @@ export class MapScene extends Phaser.Scene {
       this.createMarker(settlement, unlocked.includes(settlement.id));
     }
 
-    this.drawChrome(width, height, save.world.gameTimestamp);
+    if (this.touch) this.drawTouchChrome(width, height, save.world.gameTimestamp);
+    else this.drawChrome(width, height, save.world.gameTimestamp);
     this.seedMotes(width, height);
     this.animGfx = this.add.graphics();
 
@@ -75,6 +91,45 @@ export class MapScene extends Phaser.Scene {
     ];
     this.events.once('shutdown', () => unsubs.forEach(u => u()));
   }
+
+  /**
+   * Where everything is drawn.
+   *
+   * The places sit in the left half of the sheet. With a mouse that is fine; on
+   * a phone it put six of them and all their writing under one thumb, with the
+   * right of the screen empty. There the chart is blown up to fill whatever the
+   * buttons leave — by the same amount both ways, so it is still a map.
+   */
+  private placeChart(width: number, height: number, settlements: SettlementDefinition[]): void {
+    this.k = 1;
+    let ox = 0, oy = 0;
+    if (this.touch) {
+      const inset = notch(this), edge = onGlass(this, 12);
+      const t = this.thumb = {
+        w: onGlass(this, 190), h: onGlass(this, 46), gap: onGlass(this, 9),
+        left: Math.max(edge, inset.left), side: Math.max(edge, inset.right), foot: Math.max(edge, inset.bottom),
+      };
+      const xs = settlements.map(s => s.position.x), ys = settlements.map(s => s.position.y);
+      const x0 = Math.min(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const half = onGlass(this, 54);   // half of the longest name
+      const left = t.left + half, top = onGlass(this, 66), bottom = height - t.foot - onGlass(this, 56);
+      let k = (bottom - top) / (y1 - y0);
+      for (const s of settlements) {
+        if (s.position.x === x0) continue;
+        // The buttons stand at the foot of the right-hand side
+        const right = width - t.side - (s.position.y > (y0 + y1) / 2 ? t.w + t.gap : 0);
+        k = Math.min(k, (right - half - left) / (s.position.x - x0));
+      }
+      this.k = Phaser.Math.Clamp(k, 1, 1.5);
+      ox = left - x0 * this.k;
+      oy = (top + bottom - (y0 + y1) * this.k) / 2;
+    }
+    this.spots = Object.fromEntries(settlements.map(s => [
+      s.id, { x: ox + s.position.x * this.k, y: oy + s.position.y * this.k },
+    ]));
+  }
+
+  private at(s: SettlementDefinition): { x: number; y: number } { return this.spots[s.id]; }
 
   update(_time: number, delta: number): void {
     this.t += delta / 1000;
@@ -94,10 +149,8 @@ export class MapScene extends Phaser.Scene {
     for (const [a, b] of pairs) {
       // Live only if it leaves from here AND this aircraft can actually do it
       const flyable = (a.id === hereId || b.id === hereId) && routeBlock(active, a, b) === null;
-      this.dashedLine(
-        this.routeGfx, a.position.x, a.position.y, b.position.x, b.position.y,
-        7, 9, offset, flyable,
-      );
+      const from = this.at(a), to = this.at(b);
+      this.dashedLine(this.routeGfx, from.x, from.y, to.x, to.y, 7, 9, offset, flyable);
     }
 
     // Drifting dust motes
@@ -305,7 +358,7 @@ export class MapScene extends Phaser.Scene {
      * somewhere genuinely empty at any size.
      */
     let zx = width * 0.5, zy = height * 0.5, bestD = -1;
-    const places = window.gameData.settlements.map(p2 => p2.position);
+    const places = window.gameData.settlements.map(p2 => this.at(p2));
     for (let gx = 0.12; gx <= 0.88; gx += 0.04) {
       for (let gy2 = 0.2; gy2 <= 0.82; gy2 += 0.04) {
         const x = width * gx, y = height * gy2;
@@ -313,6 +366,7 @@ export class MapScene extends Phaser.Scene {
         for (const q of places) d = Math.min(d, Math.hypot(q.x - x, q.y - y));
         // Keep off the chrome: the header, the hangar corner, the compass
         if (y < 120 || (x > width - 260 && y < 190) || (x > width - 150 && y > height - 150)) continue;
+        if (this.touch && x > width - this.thumb.side - this.thumb.w - 70) continue;
         if (d > bestD) { bestD = d; zx = x; zy = y; }
       }
     }
@@ -349,8 +403,8 @@ export class MapScene extends Phaser.Scene {
     const smooth = this.textures.exists('px_soft');
     if (smooth) {
       for (const s of settlements) {
-        this.add.image(s.position.x, s.position.y, 'px_soft')
-          .setDisplaySize(330, 330).setTint(BIOMES[biomeFor(s.id)].palette.hillLight)
+        this.add.image(this.at(s).x, this.at(s).y, 'px_soft')
+          .setDisplaySize(330 * this.k, 330 * this.k).setTint(BIOMES[biomeFor(s.id)].palette.hillLight)
           .setAlpha(unlocked.includes(s.id) ? 0.68 : 0.4);
       }
     }
@@ -359,10 +413,11 @@ export class MapScene extends Phaser.Scene {
       const biome = BIOMES[biomeFor(s.id)];
       const land = biome.palette.hillLight;
       const open = unlocked.includes(s.id);
+      const { x: px, y: py } = this.at(s);
       if (!smooth) {
         for (let k = 7; k >= 1; k--) {
           rg.fillStyle(land, (open ? 0.085 : 0.05) * (8 - k) / 7 * 1.6);
-          rg.fillCircle(s.position.x, s.position.y, 18 + k * 17);
+          rg.fillCircle(px, py, 18 + k * 17);
         }
       }
       // The drowned coast gets water on the chart too — it is the whole point
@@ -371,8 +426,8 @@ export class MapScene extends Phaser.Scene {
         for (let i = 0; i < 5; i++) {
           const a0 = i * 1.25 + 0.4;
           rg.beginPath();
-          rg.moveTo(s.position.x + Math.cos(a0) * 34, s.position.y + Math.sin(a0) * 22);
-          rg.lineTo(s.position.x + Math.cos(a0) * 92, s.position.y + Math.sin(a0) * 58);
+          rg.moveTo(px + Math.cos(a0) * 34, py + Math.sin(a0) * 22);
+          rg.lineTo(px + Math.cos(a0) * 92, py + Math.sin(a0) * 58);
           rg.strokePath();
         }
       }
@@ -382,9 +437,9 @@ export class MapScene extends Phaser.Scene {
         for (let i = 0; i < 6; i++) {
           const a0 = i * 1.05 + 0.2;
           rg.fillTriangle(
-            s.position.x + Math.cos(a0) * 58 - 6, s.position.y + Math.sin(a0) * 40 + 4,
-            s.position.x + Math.cos(a0) * 58 + 6, s.position.y + Math.sin(a0) * 40 + 4,
-            s.position.x + Math.cos(a0) * 58, s.position.y + Math.sin(a0) * 40 - 6,
+            px + Math.cos(a0) * 58 - 6, py + Math.sin(a0) * 40 + 4,
+            px + Math.cos(a0) * 58 + 6, py + Math.sin(a0) * 40 + 4,
+            px + Math.cos(a0) * 58, py + Math.sin(a0) * 40 - 6,
           );
         }
       }
@@ -393,7 +448,7 @@ export class MapScene extends Phaser.Scene {
     for (const s of settlements) {
       const faction = window.gameData.factions.find(f => f.id === s.factionId);
       const color = faction ? parseInt(faction.color.replace('#', ''), 16) : 0x888888;
-      const img = this.add.image(s.position.x, s.position.y, 'px_soft')
+      const img = this.add.image(this.at(s).x, this.at(s).y, 'px_soft')
         .setScale(unlocked.includes(s.id) ? 11 : 7)
         .setTint(color)
         .setAlpha(unlocked.includes(s.id) ? 0.10 : 0.05);
@@ -423,24 +478,31 @@ export class MapScene extends Phaser.Scene {
     if (!here) return;
     const def = SaveService.getActiveAircraft().def;
     // gameplay km -> lore km -> chart px
-    const r = (maxRouteKm(def) / GAMEPLAY_KM_PER_LORE_KM) / KM_PER_PIXEL;
+    const r = (maxRouteKm(def) / GAMEPLAY_KM_PER_LORE_KM) / KM_PER_PIXEL * this.k;
+    const { x: hx, y: hy } = this.at(here);
     const g = this.add.graphics();
     g.fillStyle(0xffd080, 0.035);
-    g.fillCircle(here.position.x, here.position.y, r);
+    g.fillCircle(hx, hy, r);
     // Dashed edge, so it reads as a limit rather than another territory
     const segs = Math.max(24, Math.round(r / 7));
     g.lineStyle(1.5, 0xffd080, 0.45);
     for (let i = 0; i < segs; i += 2) {
       const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
       g.beginPath();
-      g.moveTo(here.position.x + Math.cos(a0) * r, here.position.y + Math.sin(a0) * r);
-      g.lineTo(here.position.x + Math.cos(a1) * r, here.position.y + Math.sin(a1) * r);
+      g.moveTo(hx + Math.cos(a0) * r, hy + Math.sin(a0) * r);
+      g.lineTo(hx + Math.cos(a1) * r, hy + Math.sin(a1) * r);
       g.strokePath();
     }
     // Labelled on its top edge, clear of the reticle
-    this.add.text(here.position.x, here.position.y - r - 4, `${def.name} range`, {
-      fontSize: '10px', color: '#c8a868', fontFamily: 'monospace',
+    const label = this.add.text(hx, hy - r - 4, `${def.name} range`, {
+      fontSize: this.touch ? `${onGlass(this, 11)}px` : '10px', color: '#c8a868', fontFamily: 'monospace',
     }).setOrigin(0.5, 1).setAlpha(0.8);
+    // A long-legged aeroplane's ring runs off the top of a phone's sheet, and
+    // near an edge the name would be cut in half
+    if (this.touch) {
+      label.setX(Math.max(this.thumb.left + label.width / 2, hx));
+      if (label.y - label.height < onGlass(this, 58)) label.destroy();
+    }
   }
 
   private routePairs(
@@ -474,8 +536,9 @@ export class MapScene extends Phaser.Scene {
   // ── Markers ────────────────────────────────────────────────────────────────
 
   private createMarker(settlement: SettlementDefinition, unlocked: boolean): void {
-    const { x, y } = settlement.position;
+    const { x, y } = this.at(settlement);
     const container = this.add.container(x, y);
+    const m = this.touch ? 1.25 : 1;
 
     const faction = window.gameData.factions.find(f => f.id === settlement.factionId);
     const colorHex = faction ? parseInt(faction.color.replace('#', ''), 16) : 0x888888;
@@ -494,26 +557,28 @@ export class MapScene extends Phaser.Scene {
         halo.lineBetween(dx * 26, dy * 26, dx * 34, dy * 26);
         halo.lineBetween(dx * 26, dy * 26, dx * 26, dy * 34);
       }
-      container.add(halo);
+      container.add(halo.setScale(m));
       this.tweens.add({
         targets: halo, alpha: 0.45, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut',
       });
 
-      const youAreHere = this.add.text(0, -42, '✈  YOU ARE HERE', {
-        fontSize: '11px', color: '#ffd080', fontFamily: 'monospace',
-        fontStyle: 'bold', letterSpacing: 1,
-        backgroundColor: '#0a0804', padding: { x: 6, y: 3 },
-      }).setOrigin(0.5);
-      container.add(youAreHere);
+      if (!this.touch) {
+        const youAreHere = this.add.text(0, -42, '✈  YOU ARE HERE', {
+          fontSize: '11px', color: '#ffd080', fontFamily: 'monospace',
+          fontStyle: 'bold', letterSpacing: 1,
+          backgroundColor: '#0a0804', padding: { x: 6, y: 3 },
+        }).setOrigin(0.5);
+        container.add(youAreHere);
+      }
     }
 
     // Pulse ring (unlocked only)
     if (unlocked) {
-      const ring = this.add.circle(0, 0, 11).setStrokeStyle(1.5, colorHex, 0.8);
+      const ring = this.add.circle(0, 0, 11).setStrokeStyle(1.5, colorHex, 0.8).setScale(m);
       container.add(ring);
       this.tweens.add({
         targets: ring,
-        scale: 2.1,
+        scale: 2.1 * m,
         alpha: 0,
         duration: 1800,
         repeat: -1,
@@ -522,7 +587,7 @@ export class MapScene extends Phaser.Scene {
     }
 
     // Marker: fortified-town glyph — dot + wall ticks
-    const dot = this.add.graphics();
+    const dot = this.add.graphics().setScale(m);
     const drawDot = (hover: boolean): void => {
       dot.clear();
       dot.fillStyle(hover ? 0xffd080 : unlocked ? colorHex : 0x3a3a34, 1);
@@ -540,6 +605,11 @@ export class MapScene extends Phaser.Scene {
       }
     };
     drawDot(false);
+    if (this.touch) {
+      container.add(dot);
+      this.labelForThumb(container, settlement, unlocked, isHere, drawDot);
+      return;
+    }
 
     // The position reticle reaches ±34, so the name has to clear it
     // Locked names were #4a4030 on a brown chart — genuinely unreadable.
@@ -611,9 +681,141 @@ export class MapScene extends Phaser.Scene {
         return;
       }
       SoundEngine.click();
-      EventBus.emit('scene:open-preflight', { settlementId: settlement.id });
-      fadeToScene(this, 'PreFlightScene', { settlementId: settlement.id });
+      this.openBoard(settlement.id);
     });
+  }
+
+  /** The contracts and services at the place you are standing in. */
+  private openBoard(settlementId: string): void {
+    if (isLeaving(this)) return;
+    EventBus.emit('scene:open-preflight', { settlementId });
+    fadeToScene(this, 'PreFlightScene', { settlementId });
+  }
+
+  /**
+   * A place on a phone's chart: its name, and the one thing that decides
+   * whether you go. The strip, the faction and what opens it are a tap away —
+   * four lines of six-point type under every marker told nobody anything.
+   */
+  private labelForThumb(
+    container: Phaser.GameObjects.Container, settlement: SettlementDefinition,
+    unlocked: boolean, isHere: boolean, drawDot: (lit: boolean) => void,
+  ): void {
+    const here = ProgressionService.currentLocation();
+    const block = unlocked && here && !isHere ? routeBlock(SaveService.getActiveAircraft().def, here, settlement) : null;
+    // The distance you will fly, the one the contracts quote
+    const km = here ? Math.round(routeKmBetween(here, settlement)) : 0;
+    const [note, ink] = isHere ? ['You are here', '#ffd080']
+      : !unlocked ? ['Locked', '#a8956a']
+        : block?.reason === 'range' ? [`${km} km, too far`, '#f09a70']
+          : block ? ['Strip too short', '#f09a70'] : [`${km} km`, '#e0c088'];
+    const size = onGlass(this, 11), pitch = size * 1.15, clear = isHere ? 47 : 27;
+    // Under the marker, unless a neighbour just below would be written across
+    const p = this.at(settlement);
+    const crowded = window.gameData.settlements.some(o => {
+      const q = this.at(o);
+      return q.y > p.y && q.y - p.y < 100 && Math.abs(q.x - p.x) < 140;
+    });
+    const top = crowded ? -clear - pitch * 2 : clear;
+    const line = (y: number, t: string, color: string, bold: boolean): Phaser.GameObjects.Text =>
+      this.add.text(0, y, t, {
+        fontSize: `${size}px`, color, fontFamily: 'monospace', fontStyle: bold ? 'bold' : 'normal',
+        stroke: '#0e0b06', strokeThickness: 4,
+      }).setOrigin(0.5, 0);
+    const name = line(top, settlement.name, unlocked ? '#f0e0c4' : '#a8956a', true);
+    const under = line(top + pitch, note, ink, false);
+    container.add([name, under]);
+
+    // The writing counts as the place: a thumb goes for the name as often as the dot
+    const reach = onGlass(this, 26), half = Math.max(reach, name.width / 2);
+    const y0 = Math.min(-reach, top), y1 = Math.max(reach, under.y + under.height);
+    container.setInteractive(new Phaser.Geom.Rectangle(-half, y0, half * 2, y1 - y0), Phaser.Geom.Rectangle.Contains);
+    let pressed = false, wasOpen = false;
+    container.on('pointerdown', () => { pressed = true; wasOpen = this.tooltipFor === settlement.id; drawDot(true); });
+    container.on('pointerout', () => { pressed = false; drawDot(false); });
+    container.on('pointerup', () => {
+      drawDot(false);
+      if (!pressed || isLeaving(this)) return;
+      pressed = false;
+      SoundEngine.click();
+      if (isHere) this.openBoard(settlement.id);
+      else if (!wasOpen) this.showTooltip(settlement);
+    });
+  }
+
+  /**
+   * A phone's chart furniture: where you are and what is next along the top,
+   * the three places to go stacked where the right thumb already is.
+   *
+   * The desktop chart also has a title, a compass and a scale bar. They are
+   * dressing, and there is no room here for dressing.
+   */
+  private drawTouchChrome(width: number, height: number, gameTimestamp: number): void {
+    const save = SaveService.get();
+    const { owned, def } = SaveService.getActiveAircraft();
+    const t = this.thumb;
+    const bar = onGlass(this, 34), mid = bar / 2, gap = onGlass(this, 16);
+    const g = this.add.graphics();
+    g.fillStyle(0x0a0804, 0.85);
+    g.fillRect(0, 0, width, bar);
+    g.lineStyle(1, 0x3a2a10, 1);
+    g.lineBetween(0, bar, width, bar);
+    const text = (x: number, y: number, s: string, px: number, color: string, bold = false): Phaser.GameObjects.Text =>
+      this.add.text(x, y, s, {
+        fontSize: `${onGlass(this, px)}px`, color, fontFamily: 'monospace', fontStyle: bold ? 'bold' : 'normal',
+      }).setOrigin(0, 0.5);
+
+    const here = ProgressionService.currentLocation(save);
+    const title = text(t.left, mid, `At ${here?.name ?? 'an unknown field'}`, 13, '#ffd080', true);
+    // Right to left: the money, then what the aeroplane needs
+    let x = width - t.side;
+    const fromRight = (o: Phaser.GameObjects.Text): Phaser.GameObjects.Text => {
+      o.setOrigin(1, 0.5).setX(x);
+      x -= o.width + gap;
+      return o;
+    };
+    const money = fromRight(text(0, mid, `₢ ${save.player.money.toLocaleString()}`, 14, '#ffd080', true));
+    this.events.once('shutdown', EventBus.on('player:money-changed', ({ amount }) => {
+      money.setText(`₢ ${amount.toLocaleString()}`);
+    }));
+    const hull = Math.round(owned.integrity), fuel = Math.round((owned.fuel / def.stats.fuelCapacity) * 100);
+    const tone = (v: number): string => (v < 25 ? '#ff7a5a' : v < 60 ? '#ffd080' : '#b0a07c');
+    fromRight(text(0, mid, `Hull ${hull}%`, 11.5, tone(hull)));
+    fromRight(text(0, mid, `Fuel ${fuel}%`, 11.5, tone(fuel)));
+    // The date goes in whatever is left between them, or not at all
+    const day = Math.floor(gameTimestamp / 1440) + 1;
+    const two = (v: number): string => String(v).padStart(2, '0');
+    const clock = text(0, mid, `Day ${day}, ${two(Math.floor((gameTimestamp % 1440) / 60))}:${two(gameTimestamp % 60)}`, 11.5, '#8a7a5a');
+    const from = title.x + title.width + gap;
+    if (x - from < clock.width) clock.destroy();
+    else clock.setOrigin(0.5).setX((from + x) / 2);
+
+    const hint = ProgressionService.nextUnlockHint(save);
+    text(t.left, bar + onGlass(this, 7),
+      hint ? `Next: ${hint}` : 'Every destination is open.', 11.5, '#d8b878')
+      .setOrigin(0, 0).setWordWrapWidth(width * 0.55);
+
+    // ── Where to go ─────────────────────────────────────────────────────────
+    const contracts: [string, () => void] = ['Contracts', () => { if (here) this.openBoard(here.id); }];
+    const hangar: [string, () => void] = ['Hangar', () => EventBus.emit('ui:open-hangar')];
+    const school: [string, () => void] = ['Flight school', () => EventBus.emit('ui:open-flight-school')];
+    // Whichever comes next for this pilot is the lit one
+    const order = schoolDone(save.player.stats) ? [contracts, hangar, school] : [school, contracts, hangar];
+    order.forEach(([label, go], i) => plateButton(
+      this, width - t.side - t.w / 2, height - t.foot - t.h / 2 - (order.length - 1 - i) * (t.h + t.gap), label, go,
+      { w: t.w, h: t.h, size: onGlass(this, i === 0 ? 15 : 13.5), kind: i === 0 ? 'main' : 'plain' },
+    ));
+    if (DevService.enabled) {
+      text(width - t.side, bar + onGlass(this, 16), 'DEV: unlock all', 11, '#88ccff').setOrigin(1, 0.5)
+        .setInteractive({ useHandCursor: true })
+        .on('pointerup', () => {
+          EventBus.emit('ui:show-notification', { message: DevService.unlockEverything(), type: 'success' });
+          this.scene.restart();
+        });
+    }
+
+    // A place's details stay up until the next touch, wherever it lands
+    this.input.on('pointerdown', () => this.hideTooltip());
   }
 
   // ── Chrome: header, compass, scale bar ─────────────────────────────────────
@@ -723,7 +925,7 @@ export class MapScene extends Phaser.Scene {
     // The next goal, readable. It was #6a5a3a at 11 px and routinely
     // truncated — the most important progression line on the chart was the
     // least visible thing on it.
-    this.add.text(20, 72, hint ? `Next: ${hint.replace(/^[A-Z ]+(?= —)/, n2 => titleCase(n2))}` : 'Every destination is open.', {
+    this.add.text(20, 72, hint ? `Next: ${hint}` : 'Every destination is open.', {
       fontSize: '12px', color: '#c8a868', fontFamily: 'monospace',
       wordWrap: { width: Math.max(260, this.cameras.main.width * 0.5) },
     }).setOrigin(0, 0.5);
@@ -762,6 +964,7 @@ export class MapScene extends Phaser.Scene {
   // ── Tooltip ────────────────────────────────────────────────────────────────
 
   private tooltip: Phaser.GameObjects.Container | null = null;
+  private tooltipFor: string | null = null;
 
   private showTooltip(settlement: SettlementDefinition): void {
     this.hideTooltip();
@@ -771,6 +974,16 @@ export class MapScene extends Phaser.Scene {
     const contracts = save.world.availableContracts.filter(
       c => c.originId === settlement.id && c.status === 'available',
     ).length;
+    if (this.touch) {
+      const need = ProgressionService.requirementFor(settlement.id, save);
+      this.thumbTooltip(settlement, [
+        need ? `Opens after ${need.replace(' · ', ' and ')}` : 'Take a contract there to go',
+        `${faction?.name ?? 'Unknown'}, reputation ${rep}`,
+        `${settlement.field.runwayM} m strip, ${settlement.field.approach}`,
+        settlement.field.note,
+      ]);
+      return;
+    }
     const lines = [
       settlement.name.toUpperCase(),
       `${faction?.name ?? 'Unknown'} · rep ${rep}`,
@@ -785,6 +998,7 @@ export class MapScene extends Phaser.Scene {
     ];
 
     const { width, height } = this.cameras.main;
+    // (With a mouse only: the chart is never blown up here, so the raw position is the drawn one)
     const tx = Math.min(settlement.position.x + 26, width - 190);
     const ty = Math.min(Math.max(settlement.position.y - 24, 44), height - 120);
 
@@ -805,9 +1019,41 @@ export class MapScene extends Phaser.Scene {
     this.tooltip = this.add.container(tx, ty, [bg, ...texts]);
   }
 
+  /** The same card for a finger: type that can be read, beside the place rather than under the thumb. */
+  private thumbTooltip(settlement: SettlementDefinition, lines: string[]): void {
+    const { width, height } = this.cameras.main;
+    const pad = onGlass(this, 10), wrap = onGlass(this, 240);
+    const texts: Phaser.GameObjects.Text[] = [];
+    let y = pad, w = 0;
+    [settlement.name, ...lines].forEach((s, i) => {
+      const o = this.add.text(pad, y, s, {
+        fontSize: `${onGlass(this, i === 0 ? 14 : 12)}px`, color: i === 0 ? '#ffd080' : i === 1 ? '#f0e0c4' : '#c8b888',
+        fontFamily: 'monospace', fontStyle: i === 0 ? 'bold' : 'normal', wordWrap: { width: wrap },
+      });
+      texts.push(o);
+      y += o.height + onGlass(this, 3);
+      w = Math.max(w, o.width);
+    });
+    w += pad * 2;
+    const h = y + pad - onGlass(this, 3);
+    const bg = this.add.graphics();
+    bg.fillStyle(0x0a0804, 0.96);
+    bg.fillRect(0, 0, w, h);
+    bg.lineStyle(1.5, 0xa88848, 0.9);
+    bg.strokeRect(0, 0, w, h);
+    const p = this.at(settlement), off = onGlass(this, 30), t = this.thumb;
+    const top = Phaser.Math.Clamp(p.y - h / 2, onGlass(this, 40), height - t.foot - h);
+    // Never over the buttons: they would go on taking taps through the card
+    const beside = top + h > height - t.foot - 3 * t.h - 2 * t.gap ? t.w + t.gap : 0;
+    const fits = p.x + off + w <= width - t.side - beside;
+    this.tooltip = this.add.container(fits ? p.x + off : Math.max(t.left, p.x - off - w), top, [bg, ...texts]);
+    this.tooltipFor = settlement.id;
+  }
+
   private hideTooltip(): void {
     this.tooltip?.destroy();
     this.tooltip = null;
+    this.tooltipFor = null;
   }
 }
 
@@ -820,9 +1066,4 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-/** "HIGHREACH RELAY" -> "Highreach Relay". */
-function titleCase(t: string): string {
-  return t.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }

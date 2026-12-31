@@ -26,7 +26,9 @@ export function GlobalNotification(): React.ReactElement | null {
   const inFlight = useInFlight();
   const vp = useViewport();
   const notes = useNotifications(inFlight ? 2 : 3);
-  if (notes.length === 0) return null;
+  // On a touch screen the flight HUD has one lane for everything that talks,
+  // and these join it there (see TouchHUD)
+  if (notes.length === 0 || (inFlight && vp.isTouch)) return null;
   const s = vp.uiScale;
   const n = (v: number): number => Math.round(v * s);
   const compact = vp.isCompact;
@@ -53,13 +55,15 @@ export function GlobalNotification(): React.ReactElement | null {
       zIndex: 500,
       pointerEvents: 'none',
     }}>
-      {notes.map(note => <Line key={`${note.id}-${note.born}`} note={note} n={n} compact={compact} inFlight={inFlight} />)}
+      {notes.map(note => <NoteLine key={`${note.id}-${note.born}`} note={note} n={n} compact={compact} inFlight={inFlight} />)}
     </div>
   );
 }
 
-function Line({ note, n, compact, inFlight }: {
+export function NoteLine({ note, n, compact, inFlight, size }: {
   note: Note; n: (v: number) => number; compact: boolean; inFlight: boolean;
+  /** Type size in px, where the caller has its own floor for it. */
+  size?: number;
 }): React.ReactElement {
   const tone = TONE[note.type] ?? TONE.info;
   const loud = note.type === 'danger' || note.type === 'warning';
@@ -74,7 +78,7 @@ function Line({ note, n, compact, inFlight }: {
       borderRadius: 2,
       padding: `${n(compact ? 3 : 4)}px ${n(compact ? 9 : 12)}px`,
       fontFamily: 'monospace',
-      fontSize: n(compact ? (inFlight ? 10.5 : 11.5) : (inFlight ? 12.5 : 13.5)),
+      fontSize: size ?? n(compact ? (inFlight ? 10.5 : 11.5) : (inFlight ? 12.5 : 13.5)),
       fontWeight: loud ? 'bold' : 'normal',
       lineHeight: 1.3,
       color: loud ? tone : '#e8d5b7',

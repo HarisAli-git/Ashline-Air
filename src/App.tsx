@@ -17,6 +17,7 @@ import { FlightSchoolScreen } from './ui/components/screens/FlightSchoolScreen';
 import { fadeToScene } from './game/utils/transitions';
 import { GlobalNotification } from './ui/components/menus/Notification';
 import { TouchControls } from './ui/components/hud/TouchControls';
+import { PauseMenu } from './ui/components/hud/PauseMenu';
 import { OrientationGate } from './ui/components/OrientationGate';
 import { designSizeFor } from './game/GameSize';
 import { attachResponsiveScale } from './game/utils/responsive';
@@ -50,15 +51,23 @@ export default function App(): React.ReactElement {
     return disarm;
   }, []);
 
-  // Browsers only allow audio after a user gesture — unlock on the first one
+  // Browsers only allow audio after a user gesture — unlock on the first one.
+  // A finger going down is not one of those, only a finger coming up: listening
+  // for the press alone left a phone silent through its first screens
   useEffect(() => {
     const unlock = (): void => SoundEngine.unlock();
-    window.addEventListener('pointerdown', unlock);
-    window.addEventListener('keydown', unlock);
-    return () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
-    };
+    const gestures = ['pointerdown', 'pointerup', 'touchend', 'keydown'] as const;
+    gestures.forEach(g => window.addEventListener(g, unlock));
+    return () => gestures.forEach(g => window.removeEventListener(g, unlock));
+  }, []);
+
+  // Out of sight, out of earshot: an aeroplane left running in another tab
+  // droned on with nothing on screen to turn it off
+  useEffect(() => {
+    const hush = (): void => SoundEngine.hold('hidden', document.hidden);
+    hush();
+    document.addEventListener('visibilitychange', hush);
+    return () => document.removeEventListener('visibilitychange', hush);
   }, []);
 
   useEffect(() => {
@@ -170,8 +179,9 @@ export default function App(): React.ReactElement {
         {profilesOpen && <ProfilesScreen />}
         {schoolOpen && <FlightSchoolScreen />}
 
-        {/* On-screen flight controls, touch devices only */}
+        {/* On-screen flight controls and the pause screen, touch devices only */}
         {uiLayer === 'flight' && <TouchControls />}
+        {uiLayer === 'flight' && <PauseMenu />}
 
         {/* Global notification always available */}
         <GlobalNotification />

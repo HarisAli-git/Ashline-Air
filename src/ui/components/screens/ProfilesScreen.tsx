@@ -3,7 +3,7 @@ import { ProfileService, type Pilot } from '../../../services/ProfileService';
 import { SaveService } from '../../../services/SaveService';
 import { EventBus } from '../../../game/utils/EventBus';
 import { useViewport } from '../../viewport';
-import { panelChrome } from './panelChrome';
+import { panelChrome, tappable } from './panelChrome';
 
 /**
  * Pick a pilot. No account, no password — each pilot is a named save slot in
@@ -16,6 +16,9 @@ export function ProfilesScreen(): React.ReactElement {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const activeId = ProfileService.activeId;
   const vp = useViewport();
+  // 16 px in the box as well: below that iOS zooms the page in to type
+  const big = (base: React.CSSProperties, size = 13): React.CSSProperties =>
+    (vp.isTouch ? { ...tappable(vp, base), fontSize: size } : base);
 
   const refresh = (): void => setPilots(ProfileService.list());
 
@@ -54,7 +57,7 @@ export function ProfilesScreen(): React.ReactElement {
         <div style={styles.header}>
           <span style={styles.title}>PILOTS</span>
           {activeId && (
-            <button style={styles.close} onClick={() => EventBus.emit('ui:close-profiles')}>
+            <button style={big(styles.close)} onClick={() => EventBus.emit('ui:close-profiles')}>
               CLOSE
             </button>
           )}
@@ -72,24 +75,24 @@ export function ProfilesScreen(): React.ReactElement {
               <div style={{ flex: 1 }}>
                 <div>
                   <span style={styles.name}>{p.name}</span>
-                  {p.id === activeId && <span style={styles.badge}>SIGNED IN</span>}
+                  {p.id === activeId && <span style={vp.isTouch ? { ...styles.badge, fontSize: 11 } : styles.badge}>SIGNED IN</span>}
                 </div>
-                <div style={styles.sub}>{summaryOf(p)}</div>
+                <div style={vp.isTouch ? { ...styles.sub, fontSize: 12, color: '#9a8a64' } : styles.sub}>{summaryOf(p)}</div>
               </div>
               {confirmDelete === p.id ? (
                 <>
                   <button
-                    style={{ ...styles.btn, borderColor: '#a33', color: '#ff8877' }}
+                    style={big({ ...styles.btn, borderColor: '#a33', color: '#ff8877' })}
                     onClick={() => { ProfileService.remove(p.id); setConfirmDelete(null); refresh(); }}
                   >DELETE FOR GOOD</button>
-                  <button style={styles.btn} onClick={() => setConfirmDelete(null)}>CANCEL</button>
+                  <button style={big(styles.btn)} onClick={() => setConfirmDelete(null)}>CANCEL</button>
                 </>
               ) : (
                 <>
                   {p.id !== activeId && (
-                    <button style={styles.primary} onClick={() => choose(p.id)}>FLY AS</button>
+                    <button style={big(styles.primary)} onClick={() => choose(p.id)}>FLY AS</button>
                   )}
-                  <button style={styles.btn} onClick={() => setConfirmDelete(p.id)}>DELETE</button>
+                  <button style={big(styles.btn)} onClick={() => setConfirmDelete(p.id)}>DELETE</button>
                 </>
               )}
             </div>
@@ -98,14 +101,14 @@ export function ProfilesScreen(): React.ReactElement {
 
         <div style={styles.newRow}>
           <input
-            style={styles.input}
+            style={big(styles.input, 16)}
             value={name}
             maxLength={20}
             placeholder="New pilot name"
             onChange={e => setName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') create(); }}
           />
-          <button style={styles.primary} onClick={create}>SIGN ON</button>
+          <button style={big(styles.primary, 14)} onClick={create}>SIGN ON</button>
         </div>
       </div>
     </div>

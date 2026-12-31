@@ -5,6 +5,7 @@ import { EventBus } from '../utils/EventBus';
 import { drawUndead, drawCorpse, drawHorde, undeadKindFor, type CrowdStyle } from '../world/Crowds';
 import { drawFighter, drawMuzzleFlash, garrisonPalette, RAIDER_PALETTE } from '../world/Figures';
 import { isTouchDevice } from '../utils/device';
+import { notch, onGlass, plateButton } from '../utils/canvasUi';
 import { drawBuilding, drawBuildingDepth } from '../world/Towns';
 import type { Hazard } from '../world/Hazards';
 import type { FighterPalette } from '../world/Figures';
@@ -134,20 +135,30 @@ export class IntroScene extends Phaser.Scene {
     }).setOrigin(0.5, 1).setAlpha(0);
 
     this.titleText = this.add.text(width / 2, height * TEXT_BAND + 12, '', {
-      fontSize: '12px', color: '#8a6a3a', fontFamily: 'monospace', letterSpacing: 5,
+      fontSize: isTouchDevice() ? `${onGlass(this, 11)}px` : '12px', color: '#8a6a3a', fontFamily: 'monospace', letterSpacing: 5,
     }).setOrigin(0.5, 0).setAlpha(0);
 
     this.hintText = this.add.text(width - 16, height - 14,
       isTouchDevice()
-        ? 'TAP — continue'
+        ? 'tap to go on'
         : 'ENTER / CLICK — continue      ESC — skip', {
-      fontSize: '11px', color: '#4a4030', fontFamily: 'monospace',
+      fontSize: isTouchDevice() ? `${onGlass(this, 11)}px` : '11px',
+      color: isTouchDevice() ? '#8a7a5a' : '#4a4030', fontFamily: 'monospace',
     }).setOrigin(1, 1);
+    if (isTouchDevice()) {
+      const w = onGlass(this, 84), h = onGlass(this, 44), edge = onGlass(this, 10);
+      this.hintText.setX(width - edge - notch(this).right);
+      plateButton(this, width - edge - notch(this).right - w / 2, edge + h / 2, 'Skip', () => this.finish(),
+        { w, h, size: onGlass(this, 14) });
+    }
 
     this.input.keyboard!.on('keydown-ENTER', () => this.next());
     this.input.keyboard!.on('keydown-SPACE', () => this.next());
     this.input.keyboard!.on('keydown-ESC', () => this.finish());
-    this.input.on('pointerdown', () => this.next());
+    // Anywhere but on a button
+    this.input.on('pointerdown', (_p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
+      if (over.length === 0) this.next();
+    });
 
     this.showBeat();
   }

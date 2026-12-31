@@ -1,5 +1,6 @@
 import type { FlightState, LandingQuality, PlayerStats } from '../../types';
 import type { ControlAction } from '../utils/controls';
+import { isTouchDevice } from '../utils/device';
 
 /**
  * Flight school, as short lessons.
@@ -228,7 +229,9 @@ export const LESSONS: Partial<Record<LessonId, LessonDef>> = {
       { text: 'A perfect landing', met: m => m.landing === 'perfect' },
     ],
     failIf: (_s, c) => (c.landed && !c.onRunway ? 'Down, but not on the strip' : null),
-    takeaway: 'On contracts the flaps set themselves — F and V take them over any time.',
+    takeaway: isTouchDevice()
+      ? 'On contracts the flaps set themselves. To work them yourself, switch them to manual on the pause screen.'
+      : 'On contracts the flaps set themselves — F and V take them over any time.',
   },
 };
 

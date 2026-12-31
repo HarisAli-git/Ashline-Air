@@ -95,6 +95,13 @@ export function useRouteInfo(): { routeKm: number; destinationName: string } | n
 
 export interface FlightStatus {
   engineFailed: boolean;
+  engine: 'off' | 'cranking' | 'running';
+  loadingS: number;
+  airborne: boolean;
+  onApproach: boolean;
+  approach: { text: string; tone: string } | null;
+  warp: number;
+  canWarp: boolean;
   underFire: boolean;
   groundThreat: { label: string; clearM: number } | null;
   /** How well the gunners have read your flying, 0–1. */
@@ -113,6 +120,8 @@ export interface FlightStatus {
   fuelAtArrival: number;
   retractableGear: boolean;
   gearOverspeed: boolean;
+  /** The fastest the wheels may be down, km/h. */
+  gearLimitKmh: number;
   dropReady: boolean;
   cratesLeft: number;
   dropZone: DropZoneStatus | null;
@@ -144,6 +153,28 @@ export function useFlightStatus(): FlightStatus | null {
     return () => { u1(); u2(); u3(); };
   }, []);
   return status;
+}
+
+/** The flight is out of the pilot's hands — the crash film, or the debrief. */
+export function useFlightOver(): boolean {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const u1 = EventBus.on('flight:over', () => setOver(true));
+    // Sent once at the top of every flight, a lesson flown again included
+    const u2 = EventBus.on('flight:route-info', () => setOver(false));
+    return () => { u1(); u2(); };
+  }, []);
+  return over;
+}
+
+export function useFlightPaused(): boolean {
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    const u1 = EventBus.on('flight:pause', p => setPaused(p.paused));
+    const u2 = EventBus.on('flight:route-info', () => setPaused(false));
+    return () => { u1(); u2(); };
+  }, []);
+  return paused;
 }
 
 export function useCargo(): { average: number; count: number } | null {

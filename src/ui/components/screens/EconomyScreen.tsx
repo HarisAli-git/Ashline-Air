@@ -4,6 +4,7 @@ import { EconomyService } from '../../../services/EconomyService';
 import { TimeService } from '../../../services/TimeService';
 import { EventBus } from '../../../game/utils/EventBus';
 import type { GoodDefinition } from '../../../types';
+import { useViewport } from '../../viewport';
 
 interface Props {
   settlementId: string;
@@ -11,6 +12,10 @@ interface Props {
 
 export function EconomyScreen({ settlementId }: Props): React.ReactElement {
   const [, setTick] = useState(0);
+  const touch = useViewport().isTouch;
+  const btn = (off: boolean): React.CSSProperties => ({
+    ...styles.btn, ...(touch ? styles.btnTouch : {}), ...(off ? styles.btnOff : {}),
+  });
 
   // Prices drift with game time — re-render on economy ticks
   useEffect(() => EventBus.on('economy:tick', () => setTick(t => t + 1)), []);
@@ -59,25 +64,26 @@ export function EconomyScreen({ settlementId }: Props): React.ReactElement {
     .filter((g): g is GoodDefinition => g !== undefined);
 
   return (
-    <div style={styles.screen}>
-      <h3 style={styles.heading}>SERVICES & MARKET</h3>
+    // `aa-scroll` is what lets a finger scroll it: the page itself takes no drags
+    <div className="aa-scroll" style={styles.screen}>
+      {!touch && <h3 style={styles.heading}>SERVICES & MARKET</h3>}
 
       {/* Aircraft services */}
       <div style={styles.section}>
         <div style={styles.sectionTitle}>Aircraft: {def.name}</div>
         <div style={styles.row}>
           <span>Fuel: {owned.fuel.toFixed(1)} / {def.stats.fuelCapacity} L</span>
-          <button style={styles.btn} onClick={refuel} disabled={fuelNeeded === 0}>
+          <button style={btn(fuelNeeded === 0)} onClick={refuel} disabled={fuelNeeded === 0}>
             Refuel — ₢{fuelCost.toLocaleString()}
           </button>
         </div>
         <div style={styles.row}>
           <span>Integrity: {owned.integrity.toFixed(0)}%</span>
-          <button style={styles.btn} onClick={repair} disabled={repairNeeded === 0}>
+          <button style={btn(repairNeeded === 0)} onClick={repair} disabled={repairNeeded === 0}>
             Repair — ₢{repairCost.toLocaleString()}
           </button>
         </div>
-        <div style={styles.fuelPrice}>
+        <div style={touch ? { ...styles.fuelPrice, fontSize: 12, color: '#9a8a64' } : styles.fuelPrice}>
           Fuel price: ₢{settlementState.fuelPrice.toFixed(2)}/L
         </div>
       </div>
@@ -128,13 +134,13 @@ function BarIndicator({ value, color }: { value: number; color: string }): React
       <div style={{ width: 60, height: 8, background: '#2a2010', borderRadius: 2, overflow: 'hidden' }}>
         <div style={{ width: `${value}%`, height: '100%', background: color, borderRadius: 2 }} />
       </div>
-      <span style={{ fontSize: 10, color: '#8a7a5a' }}>{Math.round(value)}</span>
+      <span style={{ fontSize: 11, color: '#8a7a5a' }}>{Math.round(value)}</span>
     </div>
   );
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  screen: { padding: 16, fontFamily: 'monospace', color: '#e8d5b7', maxHeight: '70vh', overflowY: 'auto' },
+  screen: { flex: 1, minHeight: 0, padding: 16, fontFamily: 'monospace', color: '#e8d5b7', overflowY: 'auto' },
   heading: { fontSize: 16, color: '#ffd080', letterSpacing: 3, marginBottom: 16 },
   section: { marginBottom: 24 },
   sectionTitle: { fontSize: 13, color: '#8a7a5a', letterSpacing: 2, marginBottom: 10 },
@@ -149,6 +155,8 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
     borderRadius: 2,
   },
+  btnTouch: { minHeight: 46, minWidth: 180, fontSize: 14, padding: '4px 16px', borderColor: '#8a6a2a', background: 'rgba(255,208,128,0.07)' },
+  btnOff: { opacity: 0.4, cursor: 'default' },
   fuelPrice: { fontSize: 11, color: '#6a5a3a', marginTop: 4 },
   table: { width: '100%', borderCollapse: 'collapse', fontSize: 13 },
   th: { color: '#6a5a3a', textAlign: 'left', paddingBottom: 6, fontWeight: 'normal', letterSpacing: 1 },

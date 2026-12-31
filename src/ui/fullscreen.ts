@@ -64,10 +64,12 @@ export function armFullscreenOnGesture(onDone?: (ok: boolean) => void): () => vo
   };
   const dispose = (): void => {
     disposed = true;
-    window.removeEventListener('pointerdown', handler);
+    window.removeEventListener('pointerup', handler);
     window.removeEventListener('keydown', handler);
   };
-  window.addEventListener('pointerdown', handler);
+  // On the way UP: browsers do not count a finger going down as a gesture, so
+  // asking then was refused every time and it took a second tap to work
+  window.addEventListener('pointerup', handler);
   window.addEventListener('keydown', handler);
   return dispose;
 }

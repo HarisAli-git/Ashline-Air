@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { designSizeFor } from '../GameSize';
+import { isLeaving } from './transitions';
 
 /**
  * A scene that can re-lay-out in place instead of being torn down.
@@ -40,6 +41,10 @@ export function attachResponsiveScale(
 
   const apply = (): void => {
     if (!game.scale) return;
+    // Going fullscreen on the first tap lands a resize in the middle of the
+    // fade that tap started. Restarting the scene there would lose the way out
+    // of it, so let it finish leaving first
+    if (game.scene.getScenes(true).some(isLeaving)) { schedule(); return; }
     const next = designSizeFor(window.innerWidth, window.innerHeight);
     const cur = game.scale.gameSize;
     const changed = Math.abs(next.width - cur.width) >= WIDTH_EPSILON

@@ -122,10 +122,29 @@ export interface GameEvents {
   'flight:lesson-exit': { action: 'next' | 'retry' | 'school' | 'map' };
   /** Start a lesson from the Flight School screen. */
   'flight:start-lesson': { lessonId: string };
+  /** Back to the map from the contract board. */
+  'ui:leave-preflight': void;
   'ui:open-flight-school': void;
   'ui:close-flight-school': void;
+  /** Freeze or resume the flight, sound included — the pause screen. */
+  'flight:pause': { paused: boolean };
+  /** The pilot has no more say in it: the crash film, or a lesson being graded. */
+  'flight:over': void;
   'flight:status': {
     engineFailed: boolean;
+    /** What the START button should offer — an idling engine is still running. */
+    engine: 'off' | 'cranking' | 'running';
+    /** Seconds of cargo loading left on the apron, 0 once it is aboard. */
+    loadingS: number;
+    /** Off the ground, and not on the landing roll. */
+    airborne: boolean;
+    /** Inside the final-approach window for the destination strip. */
+    onApproach: boolean;
+    /** The approach call — high, low, on the path — or null when there is none. */
+    approach: { text: string; tone: string } | null;
+    /** Time warp now (1, 4 or 8), and whether it could be engaged. */
+    warp: number;
+    canWarp: boolean;
     underFire: boolean;
     /** What is shooting, and the altitude that puts you out of its reach. */
     groundThreat: { label: string; clearM: number } | null;
@@ -178,6 +197,8 @@ export interface GameEvents {
     retractableGear: boolean;
     /** The gear is down faster than it may be — it is being damaged. */
     gearOverspeed: boolean;
+    /** The fastest it may be down, km/h. */
+    gearLimitKmh: number;
     /** A survivor camp is signalling and a crate could be dropped on it. */
     dropReady: boolean;
     cratesLeft: number;

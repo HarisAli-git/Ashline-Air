@@ -21,10 +21,11 @@ const NAMES: Record<ControlAction, [key: string, touch: string]> = {
   airbrake: ['B', 'AIRBRAKE'],
   coolant: ['C', 'COOLANT'],
   turn: ['R', 'TURN'],
-  throttleUp: ['W', 'the lever up'],
-  throttleDown: ['S', 'the lever down'],
-  noseUp: ['A', 'NOSE UP'],
-  noseDown: ['D', 'NOSE DN'],
+  // Exactly what is written on the controls — see TouchControls
+  throttleUp: ['W', 'POWER ▲'],
+  throttleDown: ['S', 'POWER ▼'],
+  noseUp: ['A', 'NOSE ▲'],
+  noseDown: ['D', 'NOSE ▼'],
 };
 
 /** The key, or the on-screen button, for an action. */

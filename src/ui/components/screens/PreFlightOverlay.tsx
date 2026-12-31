@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { DispatchBoard } from './DispatchBoard';
 import { EconomyScreen } from './EconomyScreen';
+import { EventBus } from '../../../game/utils/EventBus';
+import { SoundEngine } from '../../../game/audio/SoundEngine';
+import { useViewport } from '../../viewport';
 
 type Tab = 'contracts' | 'economy';
 
@@ -11,13 +14,22 @@ interface Props {
 export function PreFlightOverlay({ settlementId }: Props): React.ReactElement {
   const [tab, setTab] = useState<Tab>('contracts');
   const [, setContractAccepted] = useState(false);
+  const touch = useViewport().isTouch;
 
   return (
-    <div style={styles.overlay}>
+    <div style={touch ? { ...styles.overlay, ...styles.overlayTouch } : styles.overlay}>
       {/* Notifications are rendered by the always-mounted GlobalNotification */}
 
       {/* Tab bar */}
       <div style={styles.tabs}>
+        {touch && (
+          <button
+            style={styles.back}
+            onClick={() => { SoundEngine.click(); EventBus.emit('ui:leave-preflight'); }}
+          >
+            ‹ Map
+          </button>
+        )}
         <button
           style={{ ...styles.tab, ...(tab === 'contracts' ? styles.activeTab : {}) }}
           onClick={() => setTab('contracts')}
@@ -74,8 +86,29 @@ const styles: Record<string, React.CSSProperties> = {
     zIndex: 100,
     overflow: 'hidden',
   },
+  // A phone has no height to spare for a margin above and below the panel, and
+  // the way out has moved up into it
+  overlayTouch: {
+    top: 'max(8px, env(safe-area-inset-top, 0px))',
+    height: 'calc(100% - 8px - max(8px, env(safe-area-inset-top, 0px)))',
+    maxHeight: 'none',
+    width: 'min(660px, calc(100% - 24px))',
+  },
+  back: {
+    minWidth: 92,
+    minHeight: 46,
+    background: 'rgba(255,208,128,0.07)',
+    border: 'none',
+    borderRight: '1px solid #3a2a10',
+    color: '#e8d5b7',
+    fontFamily: 'monospace',
+    fontSize: 14,
+    fontWeight: 'bold',
+    cursor: 'pointer',
+  },
   tabs: {
     display: 'flex',
+    flexShrink: 0,
     borderBottom: '1px solid #3a2a10',
   },
   tab: {
@@ -93,7 +126,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   activeTab: {
     color: '#ffd080',
-    borderBottomColor: '#ffd080',
+    borderBottom: '2px solid #ffd080',
   },
   content: {
     flex: 1,
