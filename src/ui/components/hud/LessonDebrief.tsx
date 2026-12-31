@@ -21,7 +21,9 @@ type Debrief = {
 };
 type Action = 'next' | 'retry' | 'school' | 'map';
 
-export function LessonDebrief({ scale, compact }: { scale: number; compact: boolean }): React.ReactElement | null {
+export function LessonDebrief({ scale, compact, touch = false }: {
+  scale: number; compact: boolean; touch?: boolean;
+}): React.ReactElement | null {
   const [d, setD] = useState<Debrief | null>(null);
   useEffect(() => {
     const u1 = EventBus.on('flight:lesson-complete', setD);
@@ -50,6 +52,8 @@ export function LessonDebrief({ scale, compact }: { scale: number; compact: bool
 
   if (!d) return null;
   const n = (v: number): number => Math.round(v * scale);
+  // Type held at arm's length: never below what can be read there
+  const t = (v: number, floor = 12): number => (touch ? Math.max(floor, n(v)) : n(v));
   const tone = d.passed ? GREEN : RED;
   return (
     <div style={{
@@ -63,23 +67,23 @@ export function LessonDebrief({ scale, compact }: { scale: number; compact: bool
         padding: `${n(compact ? 12 : 18)}px ${n(compact ? 16 : 22)}px`,
         textShadow: ETCH, boxShadow: '0 10px 40px rgba(0,0,0,0.6)', animation: 'aa-step 0.35s ease-out',
       }}>
-        <div style={{ fontSize: n(9.5), letterSpacing: 2.5, color: ASH }}>
-          FLIGHT SCHOOL · LESSON {d.n} · {d.title.toUpperCase()}
+        <div style={{ fontSize: t(9.5), letterSpacing: touch ? 0 : 2.5, color: ASH }}>
+          {touch ? `Lesson ${d.n}, ${d.title.toLowerCase()}` : `FLIGHT SCHOOL · LESSON ${d.n} · ${d.title.toUpperCase()}`}
         </div>
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: n(12), margin: `${n(4)}px 0 ${n(compact ? 8 : 12)}px` }}>
-          <span style={{ fontSize: n(compact ? 17 : 22), fontWeight: 'bold', color: tone, letterSpacing: 1 }}>
+          <span style={{ fontSize: t(compact ? 17 : 22, 20), fontWeight: 'bold', color: tone, letterSpacing: 1 }}>
             {d.passed ? 'Passed' : 'Not yet'}
           </span>
-          <span aria-label={`${d.stars} of 3 stars`} style={{ fontSize: n(compact ? 20 : 26), letterSpacing: 4, whiteSpace: 'nowrap' }}>
+          <span aria-label={`${d.stars} of 3 stars`} style={{ fontSize: t(compact ? 20 : 26, 24), letterSpacing: 4, whiteSpace: 'nowrap' }}>
             {[0, 1, 2].map(i => (
               <span key={i} style={{ color: i < d.stars ? AMBER : '#3a3222' }}>★</span>
             ))}
           </span>
         </div>
         {!d.passed && d.reason && (
-          <div style={{ color: RED, fontSize: n(compact ? 11 : 13), marginBottom: n(8) }}>{d.reason}</div>
+          <div style={{ color: RED, fontSize: t(compact ? 11 : 13, 13), marginBottom: n(8) }}>{d.reason}</div>
         )}
-        <div style={{ fontSize: n(compact ? 10.5 : 12.5), lineHeight: 1.7 }}>
+        <div style={{ fontSize: t(compact ? 10.5 : 12.5, 12.5), lineHeight: 1.7 }}>
           {d.criteria.map((c, i) => (
             <div key={i} style={{ display: 'flex', gap: n(8), alignItems: 'baseline' }}>
               <span style={{ color: c.met ? AMBER : '#4a4030', width: n(14) }}>{c.met ? '★' : '☆'}</span>
@@ -88,12 +92,12 @@ export function LessonDebrief({ scale, compact }: { scale: number; compact: bool
           ))}
         </div>
         {d.reward > 0 && (
-          <div style={{ marginTop: n(10), color: AMBER, fontSize: n(compact ? 11 : 13), fontWeight: 'bold' }}>
+          <div style={{ marginTop: n(10), color: AMBER, fontSize: t(compact ? 11 : 13, 13), fontWeight: 'bold' }}>
             +₢{d.reward.toLocaleString()} — first pass
           </div>
         )}
         {d.takeaway && (
-          <div style={{ marginTop: n(8), color: '#c8b888', fontSize: n(compact ? 10.5 : 12), lineHeight: 1.45 }}>
+          <div style={{ marginTop: n(8), color: '#c8b888', fontSize: t(compact ? 10.5 : 12), lineHeight: 1.45 }}>
             {d.takeaway}
           </div>
         )}
@@ -101,12 +105,12 @@ export function LessonDebrief({ scale, compact }: { scale: number; compact: bool
           {buttons.map((b, i) => (
             <button key={b.action} onClick={() => EventBus.emit('flight:lesson-exit', { action: b.action })} style={{
               cursor: 'pointer', fontFamily: 'monospace', fontWeight: 'bold',
-              fontSize: n(compact ? 11 : 13), letterSpacing: 1,
-              minHeight: compact ? 36 : 40, padding: `0 ${n(14)}px`, borderRadius: 3,
+              fontSize: t(compact ? 11 : 13, 14), letterSpacing: touch ? 0 : 1,
+              minHeight: touch ? 46 : compact ? 36 : 40, padding: `0 ${n(14)}px`, borderRadius: 3,
               color: i === 0 ? '#1a1206' : AMBER,
               background: i === 0 ? AMBER : 'rgba(255,214,140,0.06)',
               border: `1px solid ${i === 0 ? AMBER : '#6b5624'}`,
-            }}>{b.label}{i === 0 ? '  ⏎' : ''}</button>
+            }}>{b.label}{i === 0 && !touch ? '  ⏎' : ''}</button>
           ))}
         </div>
       </div>

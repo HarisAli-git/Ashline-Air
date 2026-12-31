@@ -126,6 +126,14 @@ export class FlightScene extends Phaser.Scene {
 
   // ── In-canvas HUD (approach guidance only — gauges live in React) ────────
   private approachText!: Phaser.GameObjects.Text;
+  /** The approach call as last worked out, and whether the strip is in reach. */
+  private approachCall: { text: string; tone: string } | null = null;
+  private onApproach = false;
+  /**
+   * A finger, not a keyboard. The touch HUD says some things on the buttons
+   * themselves, so the scene does not have to say them a second time.
+   */
+  private touch = false;
 
   // ── Scene state ───────────────────────────────────────────────────────────
   private contractId!: string;
@@ -399,6 +407,9 @@ export class FlightScene extends Phaser.Scene {
     this.autoFlaps           = this.lesson ? this.lesson.autoFlaps : true;
     this.legendFade          = 1;
     this.airborneFor         = 0;
+    this.approachCall        = null;
+    this.onApproach          = false;
+    this.touch               = isTouchDevice();
   }
 
   /** Kept so it can be repositioned on resize and hidden on touch devices. */
@@ -429,6 +440,38 @@ export class FlightScene extends Phaser.Scene {
   /** Where the aircraft sits on screen for a heading: a third in from the back. */
   private anchorFor(h: 1 | -1): number {
     return h === 1 ? AIRCRAFT_X : this.cameras.main.width - AIRCRAFT_X;
+  }
+
+  /**
+   * A line for the keyboard HUD only.
+   *
+   * On a phone the button, the drop card or the approach line already says it,
+   * and the same instruction arriving in three places at once was most of what
+   * made the small screen feel crowded.
+   */
+  private sayOffTouch(message: string, type: 'info' | 'warning' | 'danger' | 'success' = 'info'): void {
+    if (!this.touch) EventBus.emit('ui:show-notification', { message, type });
+  }
+
+  /**
+   * Stop the clock, or start it again.
+   *
+   * The scene keeps drawing while it is paused, so the aeroplane hangs there
+   * behind the pause screen, and the sound freezes with it.
+   */
+  private setPaused(paused: boolean): void {
+    if (paused === this.scene.isPaused()) return;
+    if (paused) {
+      this.scene.pause();
+      SoundEngine.hold('pause', true);
+      return;
+    }
+    this.scene.resume();
+    SoundEngine.hold('pause', false);
+    // A paused scene is skipped when the screen changes shape (responsive.ts),
+    // so catch up on anything that moved while it was asleep
+    const { width, height } = this.scale.gameSize;
+    if (width !== this.cameras.main.width) this.relayout(width, height);
   }
 
   /**
@@ -700,10 +743,7 @@ export class FlightScene extends Phaser.Scene {
       this.world.loading = false;
       this.loadingLeft = 0;
     } else {
-      EventBus.emit('ui:show-notification', {
-        message: '📦 Loading cargo — flaps and gear are set for departure',
-        type: 'info',
-      });
+      this.sayOffTouch('📦 Loading cargo — flaps and gear are set for departure');
     }
     this.rig = new CameraRig(this.cameras.main, this.controller.vStall, this.controller.vMax);
 
@@ -748,7 +788,7 @@ export class FlightScene extends Phaser.Scene {
     this.keyHintText = this.add.text(width / 2, height - 4, keyLegend,
       { fontSize: '11px', color: '#5a6a5a', fontFamily: 'monospace',
         backgroundColor: '#00000055', padding: { x: 6, y: 4 } }
-    ).setOrigin(0.5, 1).setDepth(10).setVisible(!isTouchDevice() && !this.lesson);
+    ).setOrigin(0.5, 1).setDepth(10).setVisible(!this.touch && !this.lesson);
 
     this.warpText = this.add.text(14, 14, '»» TIME ×4', {
       fontSize: '15px', color: '#ffd080', fontFamily: 'monospace', fontStyle: 'bold',
@@ -790,7 +830,9 @@ export class FlightScene extends Phaser.Scene {
 
     // ── Event wiring ──────────────────────────────────────────────────────
     // Nothing in here pauses the flight: events play out and apply themselves.
+    // Only the player does that.
     this.eventUnsubs = [
+      EventBus.on('flight:pause', ({ paused }) => this.setPaused(paused)),
       EventBus.on('weather:changed', ({ state: weather }) => {
         this.world.setWeather(weather.condition);
         this.fx.setCondition(weather.condition);
@@ -858,6 +900,7 @@ export class FlightScene extends Phaser.Scene {
       SoundEngine.stopFlightLoop();
       SoundEngine.stopWeatherBed();
       SoundEngine.stopTraffic();
+      SoundEngine.hold('pause', false);
       this.crash.destroy();
     });
     SoundEngine.unlock();
@@ -890,10 +933,7 @@ export class FlightScene extends Phaser.Scene {
       if (this.loadingLeft <= 0) {
         this.loadingLeft = 0;
         this.world.loading = false;
-        EventBus.emit('ui:show-notification', {
-          message: `📦 Cargo aboard — ${press('engine')} to start the engine`,
-          type: 'success',
-        });
+        this.sayOffTouch(`📦 Cargo aboard — ${press('engine')} to start the engine`, 'success');
       }
     }
 
@@ -927,8 +967,9 @@ export class FlightScene extends Phaser.Scene {
     const input: FlightInput = {
       throttleUp:   this.keys.W.isDown || TouchInput.isHeld('throttleUp'),
       throttleDown: this.keys.S.isDown || TouchInput.isHeld('throttleDown'),
-      pitchUp:      this.keys.A.isDown || TouchInput.isHeld('pitchUp'),
-      pitchDown:    this.keys.D.isDown || TouchInput.isHeld('pitchDown'),
+      pitchUp:      this.keys.A.isDown,
+      pitchDown:    this.keys.D.isDown,
+      pitch:        TouchInput.getPitch(),
       engineOn:     this.engineRunning,
       airbrake:     this.airbrakeOn,
     };
@@ -954,7 +995,7 @@ export class FlightScene extends Phaser.Scene {
         if (this.restartHoldFor <= 0) {
           this.restartHoldFor = 2.8;
           SoundEngine.engineCrank(2.8);
-          EventBus.emit('ui:show-notification', { message: 'Cranking…', type: 'warning' });
+          this.sayOffTouch('Cranking…', 'warning');
         }
       } else if (!this.engineRunning) {
         /*
@@ -968,7 +1009,7 @@ export class FlightScene extends Phaser.Scene {
         if (this.restartHoldFor <= 0) {
           this.restartHoldFor = 2.6;
           SoundEngine.engineCrank(2.6);
-          EventBus.emit('ui:show-notification', { message: 'Starter engaged…', type: 'info' });
+          this.sayOffTouch('Starter engaged…');
         }
       } else {
         this.engineRunning = false;
@@ -1012,7 +1053,7 @@ export class FlightScene extends Phaser.Scene {
     }
     this.lastThrottle = this.state.throttle;
     if (Phaser.Input.Keyboard.JustDown(this.keys.C) || TouchInput.consume('coolant')) this.dumpCoolant();
-    if ((Phaser.Input.Keyboard.JustDown(this.keys.M) || TouchInput.consume('mute'))) {
+    if (Phaser.Input.Keyboard.JustDown(this.keys.M)) {
       const muted = SoundEngine.toggleMute();
       EventBus.emit('ui:show-notification', { message: muted ? 'Sound muted.' : 'Sound on.', type: 'info' });
     }
@@ -1022,6 +1063,8 @@ export class FlightScene extends Phaser.Scene {
      * drives `flapAngle`), and the HUD shows both the lever and where the
      * flaps actually are, so the setting is never a guess.
      */
+    // The pause screen's switch: hand the flaps back to automatic, or take them
+    if (TouchInput.consume('flapsAuto') && !this.lesson) this.autoFlaps = !this.autoFlaps;
     {
       const down = Phaser.Input.Keyboard.JustDown(this.keys.F) || TouchInput.consume('flaps');
       const up = Phaser.Input.Keyboard.JustDown(this.keys.V) || TouchInput.consume('flapsUp');
@@ -1077,16 +1120,17 @@ export class FlightScene extends Phaser.Scene {
     if ((Phaser.Input.Keyboard.JustDown(this.keys.T) || TouchInput.consume('time')) && !this.lesson) {
       if (this.timeScale === 4) {
         this.timeScale = 8;
-        this.warpText.setText('»» TIME ×8').setVisible(true);
-        EventBus.emit('ui:show-notification', { message: '»» Time warp ×8.', type: 'info' });
+        this.warpText.setText('»» TIME ×8').setVisible(!this.touch);
+        this.sayOffTouch('»» Time warp ×8.');
       } else if (this.timeScale > 4) {
         this.timeScale = 1;
         this.warpText.setVisible(false);
-        EventBus.emit('ui:show-notification', { message: 'Time warp off.', type: 'info' });
+        this.sayOffTouch('Time warp off.');
       } else if (this.state.altitude > 30 && !this.rollout) {
         this.timeScale = 4;
-        this.warpText.setText('»» TIME ×4').setVisible(true);
-        EventBus.emit('ui:show-notification', { message: `»» Time warp ×4 — ${isTouchDevice() ? 'tap TIME again' : 'press T again'} for ×8. Auto-disengages when something needs you.`, type: 'info' });
+        // On a phone the TIME button is lit and says ×4 — nothing else needs to
+        this.warpText.setText('»» TIME ×4').setVisible(!this.touch);
+        this.sayOffTouch('»» Time warp ×4 — press T again for ×8. Auto-disengages when something needs you.');
       } else {
         EventBus.emit('ui:show-notification', { message: 'Time warp needs stable flight above 30 m.', type: 'warning' });
       }
@@ -1243,31 +1287,33 @@ export class FlightScene extends Phaser.Scene {
     if (this.state.engineTemp <= 0.84) this.nagHeat.clear();
     if (this.state.engineTemp > 0.9 && this.nagHeat.due(this.state.elapsedSeconds)) {
       SoundEngine.warn();
-      EventBus.emit('ui:show-notification', {
-        message: this.coolantLeft > 0
-          ? `ENGINE HOT — ease the power, or ${press('coolant')} to dump coolant (once)`
-          : 'ENGINE HOT — ease the power, or lower the nose so the air cools it',
-        type: 'warning',
-      });
+      // While there is a charge left a phone has the COOLANT button up, lit,
+      // with the temperature on it
+      if (this.coolantLeft > 0) {
+        this.sayOffTouch(`ENGINE HOT — ease the power, or ${press('coolant')} to dump coolant (once)`, 'warning');
+      } else {
+        EventBus.emit('ui:show-notification', {
+          message: 'ENGINE HOT — ease the power, or lower the nose so the air cools it', type: 'warning',
+        });
+      }
     }
     // Flaps out above their limit speed: the panels are being torn off
     if (this.controller.flapOverspeed && this.state.elapsedSeconds - this.flapWarnAt > 6) {
       this.flapWarnAt = this.state.elapsedSeconds;
       SoundEngine.warn();
-      EventBus.emit('ui:show-notification', {
-        message: `⚠ FLAP SPEED — slow below ${Math.round(this.controller.flapLimit * 3.6)} km/h or ${press('flapsUp')} to raise them`,
-        type: 'danger',
-      });
+      this.sayOffTouch(
+        `⚠ FLAP SPEED — slow below ${Math.round(this.controller.flapLimit * 3.6)} km/h or ${press('flapsUp')} to raise them`,
+        'danger',
+      );
     }
     // Wheels left down at speed: drag that holds her back, and the doors
     // and legs are being torn — say so, or it reads as damage from nowhere
     if (this.controller.gearOverspeed && this.state.elapsedSeconds - this.gearWarnAt > 6) {
       this.gearWarnAt = this.state.elapsedSeconds;
       SoundEngine.warn();
-      EventBus.emit('ui:show-notification', {
-        message: `⚠ GEAR SPEED — the wheels are still down: ${press('gear')} to raise them`,
-        type: 'danger',
-      });
+      this.sayOffTouch(this.onApproach
+        ? `⚠ GEAR SPEED — slow below ${this.gearLimitKmh} km/h or the wheels tear`
+        : `⚠ GEAR SPEED — the wheels are still down: ${press('gear')} to raise them`, 'danger');
     }
 
     // ── Airborne tracking ──────────────────────────────────────────────────
@@ -1364,15 +1410,11 @@ export class FlightScene extends Phaser.Scene {
     const towardField = this.heading * (this.routeKm - this.state.distanceTravelled) >= -0.05;
     if (!this.notifiedApproach && remainingKm <= 1.5 && this.hasBeenAirborne) {
       this.notifiedApproach = true;
-      EventBus.emit('ui:show-notification', {
-        message: `${this.destinationName} ahead — begin your approach`, type: 'info',
-      });
+      this.sayOffTouch(`${this.destinationName} ahead — begin your approach`);
     }
     if (!this.notifiedArrival && remainingKm <= 0.15 && towardField && this.hasBeenAirborne) {
       this.notifiedArrival = true;
-      EventBus.emit('ui:show-notification', {
-        message: `Runway below — land now to deliver`, type: 'success',
-      });
+      this.sayOffTouch('Runway below — land now to deliver', 'success');
     }
     /*
      * Overshot. The strip is a few hundred metres long now, and missing it
@@ -1386,9 +1428,7 @@ export class FlightScene extends Phaser.Scene {
         this.overshotCalled = true;
         SoundEngine.radio(`Ashline flight, you have overflown ${this.destinationName}. Come round and try again.`,
           { kind: 'control', station: 'ASHLINE CONTROL' });
-        EventBus.emit('ui:show-notification', {
-          message: `↺ Overshot ${this.destinationName} — ${press('turn')} to turn back`, type: 'warning',
-        });
+        this.sayOffTouch(`↺ Overshot ${this.destinationName} — ${press('turn')} to turn back`, 'warning');
       }
       if (!past && this.heading === -1) this.overshotCalled = false;
     }
@@ -1472,7 +1512,9 @@ export class FlightScene extends Phaser.Scene {
 
     // ── Aircraft ───────────────────────────────────────────────────────────
     this.aircraft.setTurbulence(turbulence);
-    this.aircraft.setElevator((input.pitchUp ? 1 : 0) - (input.pitchDown ? 1 : 0));
+    this.aircraft.setElevator(
+      clamp((input.pitchUp ? 1 : 0) - (input.pitchDown ? 1 : 0) + (input.pitch ?? 0), -1, 1),
+    );
     this.aircraft.setIceLoad(this.iceLoad);
     this.aircraft.setLighting(this.world.modelLight(this.weather.current.visibility));
     // The rig offsets the airframe INSIDE its zone in response to g-load,
@@ -1910,7 +1952,10 @@ export class FlightScene extends Phaser.Scene {
         this.aircraft.startEngine();
         this.state.engineTemp = Math.max(0, this.state.engineTemp - 0.15);
         SoundEngine.engineStart();
-        EventBus.emit('ui:show-notification', { message: 'Engine caught — power restored.', type: 'success' });
+        // On the apron a phone has said it already: the START button has gone
+        if (!this.touch || this.hasBeenAirborne) {
+          EventBus.emit('ui:show-notification', { message: 'Engine caught — power restored.', type: 'success' });
+        }
       }
     }
 
@@ -2030,8 +2075,18 @@ export class FlightScene extends Phaser.Scene {
 
     // Annunciator panel state for the React HUD — at HUD_HZ, like the state
     if (this.hudDue) {
+      const airborne = this.hasBeenAirborne && !this.landed && !this.rollout && alt > 0.5;
       EventBus.emit('flight:status', {
         engineFailed: this.engineFailed,
+        engine: this.restartHoldFor > 0 ? 'cranking' : this.engineRunning && !this.engineFailed ? 'running' : 'off',
+        loadingS: this.loadingLeft,
+        airborne,
+        onApproach: this.onApproach,
+        approach: this.approachCall,
+        warp: this.timeScale,
+        // The same three things that would only switch it straight off again
+        canWarp: airborne && !this.lesson && alt > 40 && this.engineRunning && !this.engineFailed
+          && Math.abs(this.routeKm - this.state.distanceTravelled) > 1.8,
         underFire: this.underFire,
         groundThreat: this.groundThreat,
         rangedOn: this.world.raiders.rangedOn,
@@ -2052,6 +2107,7 @@ export class FlightScene extends Phaser.Scene {
         fuelAtArrival: this.fuelAtArrival,
         retractableGear: this.aircraft.hasRetractableGear,
         gearOverspeed: this.controller.gearOverspeed,
+        gearLimitKmh: this.gearLimitKmh,
         // A camp is signalling and there is something left to drop on it
         dropReady: this.world.dropReticle !== null,
         cratesLeft: this.world.drops.cratesLeft,
@@ -2172,7 +2228,6 @@ export class FlightScene extends Phaser.Scene {
     const signalPx = Math.max(900, gs * 12) * WORLD_PX_PER_M;
     const dir = this.heading;
     const ev = drops.update(sdt, worldX, airborne, inboundPx, signalPx, dir);
-    const touch = isTouchDevice();
     const seen = SaveService.get().player.stats.supplyDrops ?? 0;
 
     if (ev.inbound && drops.cratesLeft > 0) {
@@ -2189,24 +2244,18 @@ export class FlightScene extends Phaser.Scene {
           + (site.besieged ? ' Raiders all round us — watch the rifles.' : ''),
         { kind: 'traffic', station: site.place.toUpperCase() },
       );
-      EventBus.emit('ui:show-notification', {
-        // Hold, not descend: the guns are between you and them until the
-        // card says otherwise
-        message: seen < 3
-          ? `📦 ${titleOf(site)} ${km.toFixed(1)} km — they need ${crates}. Hold your height until the card says descend`
-          : `📦 ${titleOf(site)} · ${km.toFixed(1)} km · needs ${crates}${site.besieged ? ' · UNDER FIRE' : ''}`,
-        type: 'info',
-      });
+      // Hold, not descend: the guns are between you and them until the card
+      // says otherwise
+      this.sayOffTouch(seen < 3
+        ? `📦 ${titleOf(site)} ${km.toFixed(1)} km — they need ${crates}. Hold your height until the card says descend`
+        : `📦 ${titleOf(site)} · ${km.toFixed(1)} km · needs ${crates}${site.besieged ? ' · UNDER FIRE' : ''}`);
       this.disengageWarp('supply drop ahead');
     }
     if (ev.signalled && drops.cratesLeft > 0) {
       const site = ev.signalled;
-      EventBus.emit('ui:show-notification', {
-        message: seen < 3
-          ? `📦 Flare up over ${site.place} — ${touch ? 'tap DROP' : 'press SPACE'} on the run-in and the crate goes on the mark`
-          : `📦 Flare up over ${site.place}`,
-        type: 'info',
-      });
+      this.sayOffTouch(seen < 3
+        ? `📦 Flare up over ${site.place} — press SPACE on the run-in and the crate goes on the mark`
+        : `📦 Flare up over ${site.place}`);
     }
 
     // Reticle while there is someone to aim at
@@ -2307,10 +2356,7 @@ export class FlightScene extends Phaser.Scene {
       const descentRate = cue === 'descend' ? Math.max(0, (alt - bandMid) / secsToBand) : 0;
       if (cue === 'descend' && !this.descentCalled.has(next)) {
         this.descentCalled.add(next);
-        EventBus.emit('ui:show-notification', {
-          message: `▼ Clear of the guns — start down to ${next.bandLo}–${next.bandHi} m`,
-          type: 'info',
-        });
+        this.sayOffTouch(`▼ Clear of the guns — start down to ${next.bandLo}–${next.bandHi} m`);
       }
       this.dropZone = {
         place: next.place, kind: next.kind, km, need: next.need, got: next.got,
@@ -2359,12 +2405,10 @@ export class FlightScene extends Phaser.Scene {
             ? `${behind.site.place} here — got that one, thank you! We need ${want} more — come round again.`
             : `${behind.site.place} here — you went straight over us! Come round again.`,
           { kind: 'traffic', station: behind.site.place.toUpperCase() });
-          EventBus.emit('ui:show-notification', {
-            message: had
-              ? `↺ ${titleOf(behind.site)} needs ${want} more — ${press('turn')} to go back`
-              : `↺ Missed ${titleOf(behind.site)} — ${press('turn')} to go back · they still need ${want}`,
-            type: had ? 'info' : 'warning',
-          });
+          this.sayOffTouch(had
+            ? `↺ ${titleOf(behind.site)} needs ${want} more — ${press('turn')} to go back`
+            : `↺ Missed ${titleOf(behind.site)} — ${press('turn')} to go back · they still need ${want}`,
+          had ? 'info' : 'warning');
         }
         this.dropZone = {
           place: behind.site.place, kind: behind.site.kind, km: back / (WORLD_PX_PER_M * 1000),
@@ -2683,14 +2727,20 @@ export class FlightScene extends Phaser.Scene {
     const alt = this.state.altitude;
     const on = this.hasBeenAirborne && !this.landed && !this.rollout && distM > -500 && distM < 3200 && alt < 260;
     this.world.landingGuide = on ? { aimX, angleDeg: GLIDE_DEG, dir: this.heading, fade: clamp((3200 - distM) / 600, 0.3, 1) } : null;
-    if (!on || distM > 2400) { this.approachText.setAlpha(0); return; }
+    this.onApproach = on;
+    if (!on || distM > 2400) { this.approachText.setAlpha(0); this.approachCall = null; return; }
 
     const vSpeed = this.state.verticalSpeed;
     const pathAlt = Math.max(0, distM) * Math.tan((GLIDE_DEG * Math.PI) / 180);
     let label: string;
     let color: string;
     if (!this.state.gearDown) {
-      label = `⚠  GEAR NOT DOWN — ${press('gear').toUpperCase()}  ⚠`; color = '#ff4444';
+      // Too fast, and lowering them only tears them: it used to ask for the
+      // wheels and then, the moment they were down, for them to come up again
+      label = this.state.speed > this.controller.gearLimit
+        ? `⚠  GEAR NOT DOWN — slow below ${this.gearLimitKmh} first  ⚠`
+        : `⚠  GEAR NOT DOWN — ${press('gear').toUpperCase()}  ⚠`;
+      color = '#ff4444';
     } else if (distM < 0 && alt > 1) {
       label = '↓  FLOATING — power off, let her settle'; color = '#ffd080';
     } else if (alt < 6) {
@@ -2704,7 +2754,16 @@ export class FlightScene extends Phaser.Scene {
     } else {
       label = '✓  ON THE GLIDE PATH'; color = '#00ff88';
     }
-    this.approachText.setText(label).setStyle({ color }).setAlpha(1);
+    // A phone reads it in the message lane, in crisp type and clear of the
+    // path it is describing; the canvas line is for a full-size screen
+    this.approachCall = { text: label.replace(/\s{2,}/g, ' ').replace(/ ⚠$/, ''), tone: color };
+    if (this.touch) this.approachText.setAlpha(0);
+    else this.approachText.setText(label).setStyle({ color }).setAlpha(1);
+  }
+
+  /** The fastest the wheels can stand, rounded down to a number worth saying. */
+  private get gearLimitKmh(): number {
+    return Math.floor((this.controller.gearLimit * 3.6) / 5) * 5;
   }
 
   /** Fire the emergency coolant charge, if there is one and the engine needs it. */
@@ -2827,7 +2886,7 @@ export class FlightScene extends Phaser.Scene {
     // lesson used to be gone in three
     const realDt = sdt / Math.max(0.1, this.timeScale * this.dropSlow);
     const view = coach.update(realDt, this.state, {
-      touch: isTouchDevice(),
+      touch: this.touch,
       retractableGear: this.aircraft.hasRetractableGear,
       engineRunning: this.engineRunning,
       loadingLeft: this.loadingLeft,
@@ -2867,7 +2926,7 @@ export class FlightScene extends Phaser.Scene {
       }
       : { text: null });
     // The legend and the lesson share the bottom of the screen
-    this.keyHintText?.setVisible(view === null);
+    this.keyHintText?.setVisible(view === null && !this.touch);
   }
 
   // ── Flight school ─────────────────────────────────────────────────────────
@@ -2920,7 +2979,7 @@ export class FlightScene extends Phaser.Scene {
       onRunway: this.isOnRunway(this.planeX),
       landing: this.lessonLanding ?? this.rolloutResult?.quality ?? null,
       flapLimitKmh: [0, 1, 2, 3].map(i => Math.round(this.controller.flapLimitAt(i) * 3.6)),
-      gearLimitKmh: Math.floor((this.controller.gearLimit * 3.6) / 5) * 5,
+      gearLimitKmh: this.gearLimitKmh,
       damage: Math.max(0, this.lessonIntegrity0 - this.state.integrity),
     };
   }
@@ -2950,6 +3009,7 @@ export class FlightScene extends Phaser.Scene {
     // Done (or failed) in the air: the picture holds under the debrief
     if (runner.result) {
       this.landed = true;
+      EventBus.emit('flight:over');
       SoundEngine.stopFlightLoop();
       this.endLesson();
     }
@@ -3047,6 +3107,7 @@ export class FlightScene extends Phaser.Scene {
   private finishFlight(result: LandingResult): void {
     if (this.landed) return;
     this.landed = true;
+    EventBus.emit('flight:over');
     // A flight can end halfway round a turn. Finish the turn where it stands,
     // so the wreck or the rollout is the side-on aeroplane and not the model.
     if (this.turn) {
@@ -3113,11 +3174,19 @@ export class FlightScene extends Phaser.Scene {
     this.groundThreat = null;
     this.trafficAdvisory = null;
     EventBus.emit('flight:status', {
-      engineFailed: false, underFire: false, groundThreat: null, rangedOn: 0, airVertical: 0, inThermal: false, weatherAhead: null, stall: false,
+      engineFailed: false, engine: 'off', loadingS: 0, airborne: false, onApproach: false, approach: null, warp: 1, canWarp: false,
+      underFire: false, groundThreat: null, rangedOn: 0, airVertical: 0, inThermal: false, weatherAhead: null, stall: false,
       overspeed: false, obstacleAheadM: null, obstacleLabel: null, trafficDeltaM: null, trafficAvoid: null,
-      weatherCaution: null, iceLoad: 0, avionicsOut: false, fuelAtArrival: 1, retractableGear: true, gearOverspeed: false,
+      weatherCaution: null, iceLoad: 0, avionicsOut: false, fuelAtArrival: 1,
+      // What the aeroplane really has: a wreck on fixed legs was showing a GEAR
+      // light and a flap gauge it never had
+      retractableGear: this.aircraft.hasRetractableGear, gearOverspeed: false, gearLimitKmh: this.gearLimitKmh,
       dropReady: false, cratesLeft: 0, dropZone: null, overshot: false, canTurn: false,
-      flaps: null, stallKmh: 0, climbReserve: 1, eventCaution: null, coolantLeft: 0,
+      flaps: {
+        stops: this.controller.flapStops, limitKmh: null, nextLimitKmh: null,
+        overspeed: false, blownBack: false, auto: this.autoFlaps,
+      },
+      stallKmh: 0, climbReserve: 1, eventCaution: null, coolantLeft: 0,
     });
     const film = this.crashOptions(result);
     this.state.speed = 0;

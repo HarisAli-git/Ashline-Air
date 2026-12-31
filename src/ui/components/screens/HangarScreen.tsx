@@ -103,7 +103,7 @@ export function HangarScreen(): React.ReactElement {
         <div className="aa-scroll" style={styles.list}>
           {fleet.map(def => {
             const av = AircraftService.availability(def, save);
-            return <Row key={def.id} def={def} av={av} compact={vp.isCompact} onBuy={() => buy(def)} onSelect={() => select(def.id)} />;
+            return <Row key={def.id} def={def} av={av} compact={vp.isCompact} touch={vp.isTouch} onBuy={() => buy(def)} onSelect={() => select(def.id)} />;
           })}
         </div>
       </div>
@@ -111,15 +111,19 @@ export function HangarScreen(): React.ReactElement {
   );
 }
 
-function Row({ def, av, onBuy, onSelect, compact }: {
+function Row({ def, av, onBuy, onSelect, compact, touch }: {
   def: AircraftDefinition;
   av: AircraftAvailability;
   onBuy: () => void;
   onSelect: () => void;
   compact: boolean;
+  touch: boolean;
 }): React.ReactElement {
   const locked = av.state === 'locked';
   const s = def.stats;
+  const press = touch ? { ...styles.primaryBtn, ...styles.primaryTouch } : styles.primaryBtn;
+  // Small print a phone can show: 11 px at the least
+  const small = (base: React.CSSProperties): React.CSSProperties => (touch ? { ...base, fontSize: Math.max(11, Number(base.fontSize)) } : base);
   return (
     <div style={{
       ...styles.row,
@@ -129,18 +133,18 @@ function Row({ def, av, onBuy, onSelect, compact }: {
       <div style={styles.rowMain}>
         <div>
           <span style={styles.name}>{def.name}</span>
-          <span style={styles.tier}>{TIER_LABEL[def.tier] ?? `T${def.tier}`}</span>
-          {av.state === 'owned' && av.active && <span style={styles.badge}>ACTIVE</span>}
+          <span style={small(styles.tier)}>{TIER_LABEL[def.tier] ?? `T${def.tier}`}</span>
+          {av.state === 'owned' && av.active && <span style={small(styles.badge)}>ACTIVE</span>}
         </div>
         {!compact && <div style={styles.desc}>{def.description}</div>}
         <div style={styles.stats}>
-          <Stat label="CARGO" value={`${s.cargoCapacity} kg`} />
-          <Stat label="CRUISE" value={`${s.cruiseSpeed} km/h`} />
-          <Stat label="RANGE" value={`${Math.round(maxRouteKm(def))} km`} />
-          <Stat label="NEEDS" value={`${s.runwayM} m strip`} />
-          <Stat label="STALL" value={`${s.stallSpeed} km/h`} />
-          <Stat label="RELIABILITY" value={`${Math.round(s.engineReliability * 100)}%`} />
-          <Stat label="HANDLING" value={`${11 - s.landingDifficulty}/10`} />
+          <Stat touch={touch} label="CARGO" value={`${s.cargoCapacity} kg`} />
+          <Stat touch={touch} label="CRUISE" value={`${s.cruiseSpeed} km/h`} />
+          <Stat touch={touch} label="RANGE" value={`${Math.round(maxRouteKm(def))} km`} />
+          <Stat touch={touch} label="NEEDS" value={`${s.runwayM} m strip`} />
+          <Stat touch={touch} label="STALL" value={`${s.stallSpeed} km/h`} />
+          <Stat touch={touch} label="RELIABILITY" value={`${Math.round(s.engineReliability * 100)}%`} />
+          <Stat touch={touch} label="HANDLING" value={`${11 - s.landingDifficulty}/10`} />
         </div>
       </div>
 
@@ -154,30 +158,30 @@ function Row({ def, av, onBuy, onSelect, compact }: {
                 Nothing it can reach from {av.strandedHere}
               </span>
             )
-            : <button style={styles.primaryBtn} onClick={onSelect}>FLY THIS</button>
+            : <button style={press} onClick={onSelect}>FLY THIS</button>
         )}
         {av.state === 'owned' && av.active && <span style={styles.ownedText}>IN SERVICE</span>}
         {av.state === 'buyable' && (
-          <button style={styles.primaryBtn} onClick={onBuy}>
+          <button style={press} onClick={onBuy}>
             BUY ₢{av.cost.toLocaleString()}
           </button>
         )}
         {av.state === 'too-poor' && (
           <>
             <span style={styles.costText}>₢{av.cost.toLocaleString()}</span>
-            <span style={styles.shortText}>short ₢{av.short.toLocaleString()}</span>
+            <span style={small(styles.shortText)}>short ₢{av.short.toLocaleString()}</span>
           </>
         )}
-        {av.state === 'locked' && <span style={styles.lockText}>{av.reason}</span>}
+        {av.state === 'locked' && <span style={small(styles.lockText)}>{av.reason}</span>}
       </div>
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }): React.ReactElement {
+function Stat({ label, value, touch }: { label: string; value: string; touch: boolean }): React.ReactElement {
   return (
     <span style={styles.stat}>
-      <span style={styles.statLabel}>{label}</span>
+      <span style={touch ? { ...styles.statLabel, fontSize: 11, letterSpacing: 0, color: '#8a7a5a' } : styles.statLabel}>{label}</span>
       <span style={styles.statValue}>{value}</span>
     </span>
   );
@@ -238,6 +242,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: '#2a2010', border: '1px solid #8a6a2a', color: '#ffd080',
     padding: '6px 14px', cursor: 'pointer', fontFamily: 'monospace', fontSize: 12,
   },
+  primaryTouch: { minHeight: 46, minWidth: 130, fontSize: 14, fontWeight: 'bold' },
   ownedText: { color: '#ffd080', fontSize: 12 },
   lockedText: { color: '#8a7a5a', fontSize: 11, fontStyle: 'italic', textAlign: 'right' as const },
   costText: { color: '#c8b888', fontSize: 13 },

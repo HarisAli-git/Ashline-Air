@@ -3,6 +3,8 @@ import { SaveService } from '../../services/SaveService';
 import { TimeService } from '../../services/TimeService';
 import { EventBus } from '../utils/EventBus';
 import { fadeIn, fadeToScene } from '../utils/transitions';
+import { onGlass, plateButton } from '../utils/canvasUi';
+import { isTouchDevice } from '../utils/device';
 import { SoundEngine } from '../audio/SoundEngine';
 import { ContractService } from '../../services/ContractService';
 import { ProgressionService } from '../../services/ProgressionService';
@@ -30,25 +32,68 @@ interface PostFlightData {
 
 type Outcome = 'delivered' | 'cargo_ruined' | 'diverted' | 'crashed' | 'ferry';
 
+/** What the flight came to. */
+interface Settlement {
+  outcome: Outcome;
+  avgCondition: number;
+  basePay: number;
+  bonus: number;
+  airmanship: number;
+  /** Taken off for worn cargo, and for landing away from the strip. */
+  wear: number;
+  recovery: number;
+  payout: number;
+  penalty: number;
+  repGain: number;
+  arrivedAt: string | null;
+  unlocked: SettlementDefinition[];
+}
+
 export class PostFlightScene extends Phaser.Scene {
+  private flight!: PostFlightData;
+  private settled!: Settlement;
+
   constructor() {
     super({ key: 'PostFlightScene' });
   }
 
   create(data: PostFlightData): void {
-    const { result, contractId, finalState, cargoSlots, reachedDestination } = data;
-    const landedOnRunway = data.landedOnRunway ?? true;
-    const closeCalls = data.closeCalls ?? 0;
-    const { width, height } = this.cameras.main;
-    const cx = width / 2;
-
+    this.flight = data;
     // Tell React the flight is over so the FlightHUD overlay unmounts
-    EventBus.emit('scene:flight-complete', { result, contractId });
+    EventBus.emit('scene:flight-complete', { result: data.result, contractId: data.contractId });
 
     this.cameras.main.setBackgroundColor('#100c04');
     fadeIn(this, 400);
     SoundEngine.stopFlightLoop();
 
+    this.settled = this.settle(data);
+    const { outcome, unlocked } = this.settled;
+    if (outcome === 'delivered') SoundEngine.success();
+    else if (outcome === 'crashed' || outcome === 'cargo_ruined') SoundEngine.failure();
+    if (unlocked.length > 0) SoundEngine.chime();
+    this.draw(true);
+  }
+
+  /**
+   * The screen changed shape: the same report, laid out again.
+   *
+   * Without this the scene was restarted instead (see responsive.ts), and
+   * restarting it settled the flight a second time — turn the phone on this
+   * screen and the aeroplane took the damage again, the clock ran on and a
+   * delivery came back as a ferry flight.
+   */
+  relayout(width: number, height: number): void {
+    this.cameras.resize(width, height);
+    this.tweens.killAll();
+    this.children.removeAll(true);
+    this.draw(false);
+  }
+
+  /** Pay for it, wear the aeroplane and move the world on. Once per flight. */
+  private settle(data: PostFlightData): Settlement {
+    const { result, contractId, finalState, cargoSlots, reachedDestination } = data;
+    const landedOnRunway = data.landedOnRunway ?? true;
+    const closeCalls = data.closeCalls ?? 0;
     const save = SaveService.get();
     const contract = save.world.availableContracts.find(c => c.id === contractId);
 
@@ -79,6 +124,9 @@ export class PostFlightScene extends Phaser.Scene {
     let bonusEarned = 0;
     let repGain = 0;
     let penalty = 0;
+    let wear = 0;
+    let recovery = 0;
+    let base = 0;
 
     if (contract) {
       if (outcome === 'delivered') {
@@ -95,6 +143,7 @@ export class PostFlightScene extends Phaser.Scene {
           // Passengers do not tip after a slam-down
           if (isPassenger) { payout = Math.round(payout * 0.5); repGain = 0; }
         }
+        base = payout;
         payout += bonusEarned;
 
         // ── Airmanship ─────────────────────────────────────────────────────
@@ -107,13 +156,16 @@ export class PostFlightScene extends Phaser.Scene {
         }
 
         // Condition scaling: half the pay rides on cargo state
+        const whole = payout;
         payout = Math.round(payout * (0.5 + 0.5 * (avgCondition / 100)));
+        wear = whole - payout;
 
         // Precision matters: putting it on the asphalt pays, dropping it in
         // the open means somebody hauls it the rest of the way through
         // walker country — and they charge for that.
         if (!landedOnRunway) {
-          payout = Math.round(payout * 0.65);
+          recovery = payout - Math.round(payout * 0.65);
+          payout -= recovery;
           repGain = Math.max(0, Math.round(repGain * 0.5));
         }
 
@@ -168,179 +220,146 @@ export class PostFlightScene extends Phaser.Scene {
     // ── World clock: flight time + turnaround (1 flight second = 1 minute) ─
     TimeService.advance(Math.round(finalState.elapsedSeconds) + 15);
 
-    // ── Render results ─────────────────────────────────────────────────────
+    return {
+      outcome, avgCondition, basePay: base, bonus: bonusEarned, airmanship, wear, recovery,
+      payout, penalty, repGain, arrivedAt, unlocked,
+    };
+  }
+
+  /**
+   * How it went on the left, what it paid on the right, and where that leaves
+   * you underneath.
+   *
+   * It was one centred column, and there is not room for one: with a bonus, a
+   * reputation gain and somewhere new to go the lines ran into each other and
+   * the last of them printed through the button. Side by side they fit, and at
+   * a size a phone can show.
+   */
+  private draw(arriving: boolean): void {
+    const { result, finalState, cargoSlots } = this.flight;
+    const landedOnRunway = this.flight.landedOnRunway ?? true;
+    const closeCalls = this.flight.closeCalls ?? 0;
+    const r = this.settled;
+    const { width, height } = this.cameras.main;
+    const cx = width / 2;
+    const touch = isTouchDevice();
+    // Never below what can be read at arm's length
+    const least = touch ? onGlass(this, 11) : 0;
+    const text = (x: number, y: number, t: string, size: number, color: string, bold = false): Phaser.GameObjects.Text =>
+      this.add.text(x, y, t, {
+        fontSize: `${Math.max(least, size)}px`, color, fontFamily: 'monospace', fontStyle: bold ? 'bold' : 'normal',
+      });
+    const money = (v: number): string => `₢ ${v.toLocaleString()}`;
+
     const qualityColor: Record<string, string> = {
       perfect: '#00ff88', good: '#ffd080', hard: '#ff8844', crash: '#ff4444',
     };
-
-    this.add.text(cx, 52, 'LANDING REPORT', {
-      fontSize: '32px', color: '#e8d5b7', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5);
-
-    this.add.text(cx, 100, result.quality.toUpperCase(), {
-      fontSize: '40px',
-      color: qualityColor[result.quality],
-      fontFamily: 'monospace',
-      fontStyle: 'bold',
-    }).setOrigin(0.5);
-
     const outcomeLabel: Record<Outcome, [string, string]> = {
-      delivered:    landedOnRunway
-        ? ['CARGO DELIVERED — ON-FIELD', '#00ff88']
-        : ['DELIVERED OFF-FIELD — recovery fee deducted', '#ffd080'],
-      cargo_ruined: ['CARGO RUINED — DELIVERY REJECTED', '#ff4444'],
-      diverted:     ['DIVERTED — CONTRACT STILL ACTIVE', '#ffd080'],
-      crashed:      ['CONTRACT FAILED', '#ff4444'],
-      ferry:        ['FERRY FLIGHT', '#8a7a5a'],
+      delivered:    landedOnRunway ? ['Cargo delivered, on the strip', '#00ff88'] : ['Delivered, off the strip', '#ffd080'],
+      cargo_ruined: ['Cargo ruined, delivery refused', '#ff4444'],
+      diverted:     ['Diverted. Take off again and fly the full route to deliver', '#ffd080'],
+      crashed:      ['Contract failed', '#ff4444'],
+      ferry:        ['Ferry flight', '#8a7a5a'],
     };
-    this.add.text(cx, 138, outcomeLabel[outcome][0], {
-      fontSize: '15px', color: outcomeLabel[outcome][1], fontFamily: 'monospace',
-    }).setOrigin(0.5);
+    text(cx, 34, 'LANDING REPORT', 18, '#8a7a5a', true).setOrigin(0.5);
+    text(cx, 78, result.quality.toUpperCase(), 48, qualityColor[result.quality], true).setOrigin(0.5);
+    text(cx, 122, outcomeLabel[r.outcome][0], 19, outcomeLabel[r.outcome][1]).setOrigin(0.5);
 
-    const stats = [
-      `Vertical Speed:    ${result.verticalSpeed.toFixed(1)} m/s`,
-      `Horizontal Speed:  ${(result.horizontalSpeed * 3.6).toFixed(0)} km/h`,
-      `Gear:              ${result.gearDown ? 'DOWN ✓' : 'UP — penalty!'}`,
-      `Airframe Damage:   -${result.integrityDamage}%`,
-      `Flight Time:       ${Math.round(finalState.elapsedSeconds)} min (game time)`,
+    // ── The two columns ─────────────────────────────────────────────────────
+    interface Line { label: string; value: string; color?: string; big?: boolean }
+    const flown: Line[] = [
+      { label: 'Touchdown', value: `${result.verticalSpeed.toFixed(1)} m/s` },
+      { label: 'Speed', value: `${(result.horizontalSpeed * 3.6).toFixed(0)} km/h` },
+      { label: 'Gear', value: result.gearDown ? 'down' : 'up', color: result.gearDown ? undefined : '#ff8844' },
+      { label: 'Airframe damage', value: result.integrityDamage > 0 ? `${result.integrityDamage}%` : 'none', color: result.integrityDamage > 0 ? '#ff8844' : undefined },
+      { label: 'Flight time', value: `${Math.round(finalState.elapsedSeconds)} min` },
     ];
-    if (cargoSlots.length > 0) {
-      stats.push(`Cargo Condition:   ${avgCondition.toFixed(0)}%`);
+    if (cargoSlots.length > 0) flown.push({ label: 'Cargo condition', value: `${r.avgCondition.toFixed(0)}%` });
+
+    const paid: Line[] = [];
+    if (r.outcome === 'delivered') {
+      paid.push({ label: 'Pay', value: money(r.basePay) });
+      if (r.bonus > 0) paid.push({ label: 'Landing bonus', value: money(r.bonus), color: '#00ff88' });
+      if (r.airmanship > 0) paid.push({ label: `${closeCalls} close call${closeCalls > 1 ? 's' : ''}`, value: money(r.airmanship), color: '#88ccff' });
+      if (r.wear > 0) paid.push({ label: 'Worn cargo', value: `−${money(r.wear)}`, color: '#ff8844' });
+      if (r.recovery > 0) paid.push({ label: 'Recovery fee', value: `−${money(r.recovery)}`, color: '#ff8844' });
+      paid.push({ label: 'Total', value: money(r.payout), color: '#ffd080', big: true });
+      if (r.repGain > 0) paid.push({ label: 'Reputation', value: `+${r.repGain}`, color: '#88ccff' });
+    } else if (r.penalty > 0) {
+      paid.push({ label: 'Penalty', value: `−${money(r.penalty)}`, color: '#ff4444', big: true });
     }
 
-    stats.forEach((line, i) => {
-      this.add.text(cx, 185 + i * 28, line, {
-        fontSize: '15px', color: '#c8b888', fontFamily: 'monospace',
-      }).setOrigin(0.5);
+    const rowH = 27, colW = 340, gap = 64, top = 168;
+    const column = (x: number, lines: Line[]): void => lines.forEach((l, i) => {
+      const y = top + i * rowH, size = l.big ? 23 : 18;
+      text(x, y, l.label, l.big ? 20 : 18, l.big ? '#e8d5b7' : '#a8956a', l.big).setOrigin(0, 0.5);
+      text(x + colW, y, l.value, size, l.color ?? '#e8d5b7', l.big).setOrigin(1, 0.5);
     });
+    if (paid.length > 0) {
+      column(cx - gap / 2 - colW, flown);
+      column(cx + gap / 2, paid);
+    } else column(cx - colW / 2, flown);
 
-    const payY = 185 + stats.length * 28 + 18;
-    if (outcome === 'delivered' && contract) {
-      this.add.text(cx, payY, `BASE PAY:  ₢ ${contract.reward.basePay.toLocaleString()}`, {
-        fontSize: '17px', color: '#e8d5b7', fontFamily: 'monospace',
-      }).setOrigin(0.5);
-      if (bonusEarned > 0) {
-        this.add.text(cx, payY + 26, `BONUS:     ₢ ${bonusEarned.toLocaleString()}`, {
-          fontSize: '17px', color: '#00ff88', fontFamily: 'monospace',
-        }).setOrigin(0.5);
-      }
-      if (airmanship > 0) {
-        this.add.text(cx, payY + (bonusEarned > 0 ? 46 : 26),
-          `AIRMANSHIP: ₢ ${airmanship.toLocaleString()}   (${closeCalls} close call${closeCalls > 1 ? 's' : ''})`, {
-            fontSize: '15px', color: '#88ccff', fontFamily: 'monospace',
-          }).setOrigin(0.5);
-      }
-      this.add.text(cx, payY + (airmanship > 0 ? 76 : 58), `TOTAL:  ₢ ${payout.toLocaleString()}`, {
-        fontSize: '23px', color: '#ffd080', fontFamily: 'monospace', fontStyle: 'bold',
-      }).setOrigin(0.5);
-      if (repGain > 0) {
-        this.add.text(cx, payY + 90, `Reputation +${repGain}`, {
-          fontSize: '15px', color: '#88ccff', fontFamily: 'monospace',
-        }).setOrigin(0.5);
-      }
-    } else if (penalty > 0) {
-      this.add.text(cx, payY, `PENALTY:  -₢ ${penalty.toLocaleString()}`, {
-        fontSize: '20px', color: '#ff4444', fontFamily: 'monospace',
-      }).setOrigin(0.5);
-    } else if (outcome === 'diverted') {
-      this.add.text(cx, payY, 'Take off again and fly the full route to deliver.', {
-        fontSize: '14px', color: '#8a7a5a', fontFamily: 'monospace',
-      }).setOrigin(0.5);
-    }
-
-    // ── Where you are now, and what that opened ─────────────────────────────
+    // ── Where that leaves you ───────────────────────────────────────────────
     // "You landed" is not a result. Say the place, so the map that comes next
-    // is showing you something you already know.
-    // Collected first, then laid out bottom-up from just above the button, so
-    // a long unlock blurb can never end up printed through "RETURN TO MAP".
-    interface InfoLine {
-      text: string; size: number; color: string;
-      bold?: boolean; star?: boolean;
-      /** Row height. Defaults to the standard 24 - the logbook runs tighter. */
-      h?: number;
-    }
+    // is showing you something you already know. In order of what matters, so
+    // whatever will not fit above the button is the least of it.
+    interface InfoLine { text: string; size: number; color: string; bold?: boolean; star?: boolean }
+    const save = SaveService.get();
     const info: InfoLine[] = [];
-
     const here = ProgressionService.currentLocation(save);
     if (here) {
       info.push({
-        text: `${arrivedAt ? '✈  ARRIVED AT' : '⌂  STILL AT'}  ${here.name.toUpperCase()}`,
-        size: 15, color: arrivedAt ? '#88ccff' : '#8a7a5a',
+        text: `${r.arrivedAt ? '✈  Arrived at' : '⌂  Still at'} ${here.name}`,
+        size: 19, color: r.arrivedAt ? '#88ccff' : '#a8956a',
       });
     }
-    for (const s of unlocked) {
-      info.push({
-        text: `★  NEW DESTINATION UNLOCKED — ${s.name.toUpperCase()}`,
-        size: 16, color: '#ffd080', bold: true, star: true,
-      });
+    for (const s of r.unlocked) {
+      info.push({ text: `★  New destination: ${s.name}`, size: 19, color: '#ffd080', bold: true, star: true });
       const blurb = ProgressionService.blurbFor(s.id);
-      if (blurb) info.push({ text: blurb, size: 12, color: '#c8b888' });
-      SoundEngine.chime();
+      if (blurb) info.push({ text: blurb, size: 16, color: '#c8b888' });
     }
-    if (unlocked.length === 0) {
+    if (r.unlocked.length === 0) {
       const hint = ProgressionService.nextUnlockHint(save);
-      if (hint) info.push({ text: `Next destination:  ${hint}`, size: 12, color: '#6a5a3a' });
+      if (hint) info.push({ text: `Next destination: ${hint}`, size: 16, color: '#a8956a' });
     }
-
-    /*
-     * The logbook.
-     *
-     * The pilot model changes how hard the NEXT flight is, so it owes the
-     * player an account of itself. Capped at two lines: this is a note in the
-     * margin, not the subject of the screen.
-     */
     // Supply drops — already paid as they landed, so this is a record, not a payout
-    const dr = data.drops;
+    const dr = this.flight.drops;
     if (dr && dr.dropped > 0) {
       info.push({
         text: dr.hits > 0
           ? `📦  ${dr.hits} of ${dr.dropped} crates reached survivors  (+₢${dr.earned.toLocaleString()})`
-          : `📦  ${dr.dropped} crate${dr.dropped > 1 ? 's' : ''} dropped — none reached anyone`,
-        size: 13, color: dr.hits > 0 ? '#9fe8b0' : '#8a7a5a',
+          : `📦  ${dr.dropped} crate${dr.dropped > 1 ? 's' : ''} dropped, none reached anyone`,
+        size: 17, color: dr.hits > 0 ? '#9fe8b0' : '#a8956a',
       });
     }
-
-    const logbook = data.logbook ?? [];
-    if (logbook.length > 0) {
-      info.push({ text: '- LOGBOOK -', size: 11, color: '#5a4a2a', h: 20 });
-      for (const line of logbook.slice(0, 2)) {
-        info.push({ text: line, size: 12, color: '#8a7a5a', h: 18 });
-      }
+    /*
+     * The logbook. The pilot model changes how hard the NEXT flight is, so it
+     * owes the player an account of itself. Capped at two lines: this is a note
+     * in the margin, not the subject of the screen.
+     */
+    for (const line of (this.flight.logbook ?? []).slice(0, 2)) {
+      info.push({ text: `Logbook: ${line}`, size: 16, color: '#8a7a5a' });
     }
 
-    const blockBottom = height - 84;
-    const blockH = info.reduce((a2, l) => a2 + (l.h ?? 24), 0);
-    let infoY = Math.max(payY + 96, blockBottom - blockH);
+    const btnH = touch ? Math.min(76, onGlass(this, 46)) : 46;
+    const btnY = height - btnH / 2 - 18;
+    let y = top + Math.max(flown.length, paid.length) * rowH + 18;
     for (const line of info) {
-      const t = this.add.text(cx, infoY, line.text, {
-        fontSize: `${line.size}px`, color: line.color, fontFamily: 'monospace',
-        fontStyle: line.bold ? 'bold' : 'normal',
-      }).setOrigin(0.5);
-      if (line.star) {
+      const t = text(cx, y, line.text, line.size, line.color, line.bold)
+        .setOrigin(0.5, 0).setAlign('center').setWordWrapWidth(width - 160);
+      if (y + t.height > btnY - btnH / 2 - 8) { t.destroy(); break; }
+      if (line.star && arriving) {
         t.setAlpha(0);
         this.tweens.add({ targets: t, alpha: 1, duration: 500, delay: 700 });
         this.tweens.add({ targets: t, scale: 1.04, duration: 900, yoyo: true, repeat: 2, delay: 700 });
       }
-      infoY += line.h ?? 24;
+      y += t.height + 5;
     }
 
-    if (outcome === 'delivered') SoundEngine.success();
-    else if (outcome === 'crashed' || outcome === 'cargo_ruined') SoundEngine.failure();
-
-    this.makeButton(cx, height - 52, 'RETURN TO MAP', () => {
+    plateButton(this, cx, btnY, 'Back to the map', () => {
       EventBus.emit('scene:return-to-map');
       fadeToScene(this, 'MapScene');
-    });
-  }
-
-  private makeButton(x: number, y: number, label: string, onClick: () => void): void {
-    this.add.text(x, y, label, {
-      fontSize: '20px', color: '#e8d5b7', fontFamily: 'monospace',
-    })
-      .setOrigin(0.5)
-      .setInteractive({ useHandCursor: true })
-      .on('pointerover', function(this: Phaser.GameObjects.Text) { this.setStyle({ color: '#ffd080' }); })
-      .on('pointerout',  function(this: Phaser.GameObjects.Text) { this.setStyle({ color: '#e8d5b7' }); })
-      .on('pointerdown', () => { SoundEngine.click(); onClick(); });
+    }, { w: touch ? onGlass(this, 260) : 300, h: btnH, size: touch ? onGlass(this, 15) : 20, kind: 'main' });
   }
 }

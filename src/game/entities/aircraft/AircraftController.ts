@@ -226,6 +226,8 @@ export interface FlightInput {
   throttleDown: boolean;
   pitchUp: boolean;
   pitchDown: boolean;
+  /** A partial stick, −1…+1, on top of the two keys — the touch nose pad. */
+  pitch?: number;
   engineOn: boolean;
   /** The airbrake switch: out while true. */
   airbrake?: boolean;
@@ -757,7 +759,7 @@ export class AircraftController {
     // elevator goes soft when the power comes off on short final.
     const qFree = (vEAS / this.vCruise) ** 2;
     const qNorm = clamp(qFree + this.propwash * effThrottle * (1 - clamp(qFree, 0, 1)), 0.08, 1.7);
-    const command = (input.pitchUp ? 1 : 0) - (input.pitchDown ? 1 : 0);
+    const command = clamp((input.pitchUp ? 1 : 0) - (input.pitchDown ? 1 : 0) + (input.pitch ?? 0), -1, 1);
     const controlMoment = command * TUNING.controlPower * qNorm * elevator;
 
     const powerAuthority = clamp(

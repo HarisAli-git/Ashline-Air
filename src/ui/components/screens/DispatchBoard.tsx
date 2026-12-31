@@ -46,7 +46,7 @@ export function DispatchBoard({ settlementId, onContractAccepted }: Props): Reac
   }, []);
 
   const vp = useViewport();
-  const s = styles(vp.uiScale, vp.isCompact);
+  const s = styles(vp.uiScale, vp.isCompact, vp.isTouch);
 
   const save = SaveService.get();
   const { owned, def: aircraft } = SaveService.getActiveAircraft();
@@ -165,7 +165,7 @@ export function DispatchBoard({ settlementId, onContractAccepted }: Props): Reac
               style={{
                 ...s.row,
                 ...(on ? s.rowOn : {}),
-                opacity: blk ? 0.62 : 1,
+                opacity: blk ? (vp.isTouch ? 0.8 : 0.62) : 1,
               }}
             >
               <div style={s.rowTop}>
@@ -253,8 +253,10 @@ function goodName(c: Contract): string {
   return g?.name ?? 'cargo';
 }
 
-function styles(uiScale: number, compact: boolean): Record<string, React.CSSProperties> {
+function styles(uiScale: number, compact: boolean, touch: boolean): Record<string, React.CSSProperties> {
   const n = (v: number): number => Math.round(v * uiScale);
+  // Type held at arm's length: never below what can be read there
+  const t = (v: number, floor = 11): number => (touch ? Math.max(floor, n(v)) : n(v));
   const hair = '1px solid #2a2114';
   return {
     root: {
@@ -268,8 +270,8 @@ function styles(uiScale: number, compact: boolean): Record<string, React.CSSProp
       gap: n(10), padding: `${n(compact ? 5 : 9)}px ${n(compact ? 9 : 14)}px`,
       borderBottom: hair, flexShrink: 0,
     },
-    place: { fontSize: n(compact ? 12 : 15), color: '#e8d5b7', letterSpacing: 1 },
-    craft: { fontSize: n(compact ? 9.5 : 11), color: '#8a7a5a' },
+    place: { fontSize: t(compact ? 12 : 15, 13), color: '#e8d5b7', letterSpacing: 1 },
+    craft: { fontSize: t(compact ? 9.5 : 11), color: '#8a7a5a' },
 
     // The list is the only thing allowed to grow, so the bar below always fits
     list: { flex: 1, minHeight: 0, overflowY: 'auto' },
@@ -280,34 +282,34 @@ function styles(uiScale: number, compact: boolean): Record<string, React.CSSProp
       borderLeft: '2px solid transparent',
       padding: `${n(compact ? 5 : 8)}px ${n(compact ? 9 : 14)}px`,
       cursor: 'pointer', color: 'inherit', fontFamily: 'monospace',
-      minHeight: 40,
+      minHeight: touch ? 48 : 40,
     },
-    rowOn: { background: 'rgba(255,208,128,0.07)', borderLeftColor: '#ffd080' },
+    rowOn: { background: 'rgba(255,208,128,0.07)', borderLeft: '2px solid #ffd080' },
     rowTop: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: n(8) },
     cargo: {
-      fontSize: n(compact ? 11 : 13.5), color: '#e8d5b7',
+      fontSize: t(compact ? 11 : 13.5, 13), color: '#e8d5b7',
       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
     },
     arrow: { color: '#6a5a3a' },
     // Scale contrast does the hierarchy: the payout is the only big thing here
     pay: {
-      fontSize: n(compact ? 14 : 19), color: '#ffd080',
+      fontSize: t(compact ? 14 : 19, 16), color: '#ffd080',
       fontWeight: 'bold', letterSpacing: -0.5, flexShrink: 0,
       fontVariantNumeric: 'tabular-nums',
     },
     rowBot: {
       display: 'flex', gap: n(compact ? 9 : 14), marginTop: n(2),
-      fontSize: n(compact ? 9 : 10.5), color: '#7a6a4a', flexWrap: 'wrap',
+      fontSize: t(compact ? 9 : 10.5), color: touch ? '#9a8a64' : '#7a6a4a', flexWrap: 'wrap',
     },
     fig: { fontVariantNumeric: 'tabular-nums' },
     blocked: { color: '#c25a2a' },
-    empty: { padding: n(20), color: '#6a5a3a', fontSize: n(compact ? 10.5 : 12.5), lineHeight: 1.5 },
+    empty: { padding: n(20), color: touch ? '#9a8a64' : '#6a5a3a', fontSize: t(compact ? 10.5 : 12.5, 12.5), lineHeight: 1.5 },
     locked: {
       flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       gap: n(12), padding: n(24), textAlign: 'center',
     },
     lockedTitle: { fontSize: n(compact ? 14 : 17), color: '#ffd080', fontWeight: 'bold', letterSpacing: 2 },
-    lockedText: { fontSize: n(compact ? 11 : 13), color: '#c8b888', lineHeight: 1.5, maxWidth: n(380) },
+    lockedText: { fontSize: t(compact ? 11 : 13, 13), color: '#c8b888', lineHeight: 1.5, maxWidth: n(380) },
 
     bar: {
       display: 'flex', alignItems: 'center', gap: n(10),
@@ -317,7 +319,7 @@ function styles(uiScale: number, compact: boolean): Record<string, React.CSSProp
     },
     barInfo: { flex: 1, minWidth: 0 },
     gaugeRow: { display: 'flex', alignItems: 'center', gap: n(7) },
-    gaugeLabel: { fontSize: n(compact ? 8.5 : 10), color: '#6a5a3a', flexShrink: 0 },
+    gaugeLabel: { fontSize: t(compact ? 8.5 : 10), color: touch ? '#9a8a64' : '#6a5a3a', flexShrink: 0 },
     gauge: {
       position: 'relative', flex: 1, minWidth: n(60),
       height: n(compact ? 6 : 8), background: '#0b0906',
@@ -330,11 +332,11 @@ function styles(uiScale: number, compact: boolean): Record<string, React.CSSProp
       background: '#ffd080', marginLeft: -1,
     },
     gaugeRead: {
-      fontSize: n(compact ? 8.5 : 10), color: '#8a7a5a', flexShrink: 0,
+      fontSize: t(compact ? 8.5 : 10), color: touch ? '#b0a07c' : '#8a7a5a', flexShrink: 0,
       fontVariantNumeric: 'tabular-nums',
     },
     verdict: {
-      fontSize: n(compact ? 9.5 : 11.5), color: '#8a7a5a',
+      fontSize: t(compact ? 9.5 : 11.5, 12), color: touch ? '#c8b888' : '#8a7a5a',
       marginTop: n(3), lineHeight: 1.3,
       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
     },
@@ -343,9 +345,9 @@ function styles(uiScale: number, compact: boolean): Record<string, React.CSSProp
       flexShrink: 0,
       background: '#ffd080', border: 'none', borderRadius: 2,
       color: '#140f06', fontFamily: 'monospace', fontWeight: 'bold',
-      fontSize: n(compact ? 12 : 15),
-      padding: `${n(compact ? 8 : 11)}px ${n(compact ? 14 : 22)}px`,
-      minHeight: 40, cursor: 'pointer', letterSpacing: 0.5,
+      fontSize: t(compact ? 12 : 15, 15),
+      padding: `${n(compact ? 8 : 11)}px ${n(touch ? 24 : compact ? 14 : 22)}px`,
+      minHeight: touch ? 48 : 40, cursor: 'pointer', letterSpacing: 0.5,
     },
     goOff: {
       background: 'transparent', color: '#4a4030',

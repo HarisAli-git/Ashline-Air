@@ -30,8 +30,8 @@ const ASH = '#8a7a5a';
 const GREEN = '#9fe8b0';
 const ETCH = '0 1px 0 rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)';
 
-export function TrainingPanel({ lesson, scale, compact, touch }: {
-  lesson: TutorialPayload; scale: number; compact: boolean; touch: boolean;
+export function TrainingPanel({ lesson, scale, compact }: {
+  lesson: TutorialPayload; scale: number; compact: boolean;
 }): React.ReactElement {
   const n = (v: number): number => Math.round(v * scale);
   const step = lesson.step ?? 1;
@@ -43,20 +43,15 @@ export function TrainingPanel({ lesson, scale, compact, touch }: {
     <div style={{
       position: 'absolute',
       /*
-       * On a phone the bottom band is the ground ahead — exactly where the
-       * drop reticle and the people you are aiming at are — so the lesson
-       * docks at the top instead, over empty sky, and the caution chips
-       * move down under it (hudStyles `lessonOnTop`).
-       */
-      /*
        * Never over the ground ahead. The bottom of the screen is where the
        * runway, the people you are dropping to and the aim point all are —
-       * the panel sat right on the target during the release lesson. On a
-       * phone it docks at the top over empty sky; on a desktop it takes the
-       * top-right corner, the one part of the HUD nothing else uses.
+       * the panel sat right on the target during the release lesson. It takes
+       * the top-right corner, the one part of the HUD nothing else uses; in a
+       * small window it docks at the top over empty sky and the caution chips
+       * move down under it (hudStyles `lessonOnTop`).
        */
       ...(compact
-        ? { top: `calc(${n(6)}px + env(safe-area-inset-top, 0px))`, left: '40%', width: touch ? '45%' : '56%' }
+        ? { top: `calc(${n(6)}px + env(safe-area-inset-top, 0px))`, left: '40%', width: '56%' }
         : { top: `calc(${n(14)}px + env(safe-area-inset-top, 0px))`, right: `calc(${n(16)}px + env(safe-area-inset-right, 0px))`, width: 'min(460px, 36%)' }),
       pointerEvents: 'none', zIndex: 260,
     }}>
@@ -92,7 +87,6 @@ export function TrainingPanel({ lesson, scale, compact, touch }: {
               pointerEvents: 'auto', background: 'none', border: 'none', cursor: 'pointer',
               color: ASH, fontFamily: 'monospace', fontSize: n(compact ? 8.5 : 9.5),
               letterSpacing: 1, padding: `${n(2)}px 0 ${n(2)}px ${n(4)}px`, whiteSpace: 'nowrap',
-              minHeight: touch ? 28 : undefined,
             }}
           >
             {lesson.training ? 'Skip ›' : 'Hide tips'}
@@ -147,7 +141,9 @@ const LANDING_WORDS: Record<string, string> = {
  * crate on target, down on the strip — and offers the two things you might
  * want next. A crash gets the same card with a way straight back in.
  */
-export function TrainingDebrief({ scale, compact }: { scale: number; compact: boolean }): React.ReactElement | null {
+export function TrainingDebrief({ scale, compact, touch = false }: {
+  scale: number; compact: boolean; touch?: boolean;
+}): React.ReactElement | null {
   const [d, setD] = useState<Debrief | null>(null);
   useEffect(() => {
     const u1 = EventBus.on('flight:training-complete', setD);
@@ -157,6 +153,8 @@ export function TrainingDebrief({ scale, compact }: { scale: number; compact: bo
   }, []);
   if (!d) return null;
   const n = (v: number): number => Math.round(v * scale);
+  // Type held at arm's length: never below what can be read there
+  const t = (v: number, floor = 12): number => (touch ? Math.max(floor, n(v)) : n(v));
   const row = (ok: boolean, text: string): React.ReactElement => (
     <div style={{ display: 'flex', gap: n(8), alignItems: 'baseline' }}>
       <span style={{ color: ok ? GREEN : '#ff8844', width: n(12) }}>{ok ? '✓' : '✗'}</span>
@@ -168,8 +166,8 @@ export function TrainingDebrief({ scale, compact }: { scale: number; compact: bo
       onClick={() => EventBus.emit('flight:training-exit', { again })}
       style={{
         pointerEvents: 'auto', cursor: 'pointer', fontFamily: 'monospace', fontWeight: 'bold',
-        fontSize: n(compact ? 11 : 13), letterSpacing: 1,
-        minHeight: compact ? 36 : 40, padding: `0 ${n(14)}px`, borderRadius: 3,
+        fontSize: t(compact ? 11 : 13, 14), letterSpacing: touch ? 0 : 1,
+        minHeight: touch ? 46 : compact ? 36 : 40, padding: `0 ${n(14)}px`, borderRadius: 3,
         color: primary ? '#1a1206' : AMBER,
         background: primary ? AMBER : 'rgba(255,214,140,0.06)',
         border: `1px solid ${primary ? AMBER : '#6b5624'}`,
@@ -189,14 +187,14 @@ export function TrainingDebrief({ scale, compact }: { scale: number; compact: bo
         fontFamily: 'monospace', textShadow: ETCH, boxShadow: '0 10px 40px rgba(0,0,0,0.6)',
         animation: 'aa-step 0.35s ease-out',
       }}>
-        <div style={{ fontSize: n(9), letterSpacing: 2.5, color: ASH }}>FLIGHT SCHOOL</div>
+        <div style={{ fontSize: t(9), letterSpacing: touch ? 0 : 2.5, color: ASH }}>{touch ? 'Flight school' : 'FLIGHT SCHOOL'}</div>
         <div style={{
-          fontSize: n(compact ? 16 : 20), fontWeight: 'bold', color: d.passed ? GREEN : '#ff8844',
+          fontSize: t(compact ? 16 : 20, 20), fontWeight: 'bold', color: d.passed ? GREEN : '#ff8844',
           margin: `${n(2)}px 0 ${n(compact ? 6 : 10)}px`, letterSpacing: 1,
         }}>
           {d.passed ? 'Circuit flown' : d.landing === 'crash' ? 'You went in' : 'Down, but not on the strip'}
         </div>
-        <div style={{ fontSize: n(compact ? 10.5 : 12.5), lineHeight: 1.6 }}>
+        <div style={{ fontSize: t(compact ? 10.5 : 12.5, 12.5), lineHeight: 1.6 }}>
           {row(true, 'Off the ground and cleaned up')}
           {row(d.crates > 0, d.crates > 0 ? 'Crate on target in Millbrook' : 'No crate reached Millbrook')}
           {row(d.passed, d.landing === 'crash'
@@ -204,7 +202,7 @@ export function TrainingDebrief({ scale, compact }: { scale: number; compact: bo
             : d.onRunway ? `On the strip — ${LANDING_WORDS[d.landing] ?? 'down safe'}` : 'Landed off the runway')}
         </div>
         {d.reward > 0 && (
-          <div style={{ marginTop: n(8), color: AMBER, fontSize: n(compact ? 11 : 13), fontWeight: 'bold' }}>
+          <div style={{ marginTop: n(8), color: AMBER, fontSize: t(compact ? 11 : 13, 13), fontWeight: 'bold' }}>
             +₢{d.reward.toLocaleString()} — you are cleared to fly for hire
           </div>
         )}

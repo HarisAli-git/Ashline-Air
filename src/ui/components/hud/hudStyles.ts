@@ -3,17 +3,6 @@ import type React from 'react';
 export type HudStyles = Record<string, React.CSSProperties>;
 
 /**
- * Height of the HUD's bottom furniture, in CSS pixels.
- *
- * There is no instrument panel any more, so this is just the depth of the two
- * corner clusters — the number the on-screen flight controls need in order to
- * sit clear of them.
- */
-export function hudPanelHeight(uiScale: number, compact: boolean): number {
-  return Math.round((compact ? 62 : 78) * uiScale);
-}
-
-/**
  * "Marks on the glass."
  *
  * Every filled panel is gone. Readouts sit straight on the world with a hard
@@ -21,10 +10,13 @@ export function hudPanelHeight(uiScale: number, compact: boolean): number {
  * reflected HUD actually looks like and what gives a 390 px phone its screen
  * back. The palette is the game's own — bone, amber, ash — so the interface
  * reads as part of the aeroplane rather than a layer on top of it.
+ *
+ * For a keyboard and a monitor. A touch screen is laid out around thumbs
+ * instead — see touchLayout.ts.
  */
 export function hudStyles(
-  uiScale: number, compact: boolean, touch = false,
-  /** A flight-school step is docked at the top (phones) — push the chips under it. */
+  uiScale: number, compact: boolean,
+  /** A flight-school step is docked at the top (small windows) — push the chips under it. */
   lessonOnTop = false,
 ): HudStyles {
   const s = uiScale;
@@ -32,11 +24,6 @@ export function hudStyles(
 
   // The one thing holding legibility together now that nothing has a box
   const etch = '0 1px 0 rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)';
-
-  // On a touch device the throttle lever hugs the left edge, so the primary
-  // readout has to start to the right of it. On desktop there is no lever and
-  // the readout goes right up against the edge where it belongs.
-  const leverClearance = touch ? Math.round(44 * s) : 0;
 
   const safeL = 'env(safe-area-inset-left, 0px)';
   const safeR = 'env(safe-area-inset-right, 0px)';
@@ -95,7 +82,7 @@ export function hudStyles(
     // ── Left cluster ────────────────────────────────────────────────────
     primary: {
       position: 'absolute',
-      left: `calc(${n(10) + leverClearance}px + ${safeL})`,
+      left: `calc(${n(10)}px + ${safeL})`,
       bottom: `calc(${n(8)}px + ${safeB})`,
       display: 'flex', alignItems: 'flex-end', gap: n(7),
       pointerEvents: 'none',
@@ -141,7 +128,7 @@ export function hudStyles(
     // ── Right cluster ───────────────────────────────────────────────────
     rightCluster: {
       position: 'absolute',
-      right: `calc(${n(10) + (touch ? Math.round(72 * s) : 0)}px + ${safeR})`,
+      right: `calc(${n(10)}px + ${safeR})`,
       bottom: `calc(${n(8)}px + ${safeB})`,
       display: 'flex', flexDirection: 'column', alignItems: 'flex-end',
       gap: n(3), pointerEvents: 'none',
@@ -172,14 +159,14 @@ export function hudStyles(
     // ── Drop card: the next site, top-left ──────────────────────────────
     /*
      * Top-left because it is the only corner nothing else lives in: the
-     * cautions own the top centre, the systems drawer the top right, and the
-     * two clusters the bottom corners. Pushed down past the time-warp tag,
+     * cautions own the top centre, the lesson card the top right, and the two
+     * clusters the bottom corners. Pushed down past the time-warp tag,
      * which Phaser draws at the very top-left.
      */
     dropCard: {
       position: 'absolute',
       top: `calc(${n(compact ? 38 : 48)}px + ${safeT})`,
-      left: `calc(${n(10) + leverClearance}px + ${safeL})`,
+      left: `calc(${n(10)}px + ${safeL})`,
       background: 'linear-gradient(90deg, rgba(10,14,8,0.62) 0%, rgba(10,14,8,0.0) 100%)',
       borderLeft: '2px solid #9fe8b0',
       padding: `${n(compact ? 3 : 5)}px ${n(compact ? 10 : 16)}px ${n(compact ? 3 : 5)}px ${n(7)}px`,
@@ -244,7 +231,7 @@ export function hudStyles(
       bottom: `calc(${n(compact ? 68 : 96)}px + ${safeB})`,
       // Right of the aircraft, which sits on the runway at the left third
       left: '40%',
-      maxWidth: compact ? (touch ? '45%' : '56%') : 'min(620px, 56%)',
+      maxWidth: compact ? '56%' : 'min(620px, 56%)',
       textAlign: 'left',
       // A wash rather than a panel — it sits ON the world like the rest of it
       background: 'rgba(12,9,4,0.78)',

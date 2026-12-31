@@ -197,7 +197,7 @@ class ProgressionServiceClass {
       const parts: string[] = [];
       if (needD > 0) parts.push(`${needD} more ${needD === 1 ? 'delivery' : 'deliveries'}`);
       if (needR > 0) parts.push(`${needR} more reputation`);
-      return `${def.name.toUpperCase()} — needs ${parts.join(' and ') || 'nothing, next landing'}`;
+      return `${def.name} — needs ${parts.join(' and ') || 'nothing, next landing'}`;
     }
     return null;
   }

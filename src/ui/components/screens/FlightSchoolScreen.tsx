@@ -25,6 +25,9 @@ export function FlightSchoolScreen(): React.ReactElement {
   const chrome = panelChrome(vp, 640, 540);
   const n = (v: number): number => Math.round(v * vp.uiScale);
   const compact = vp.isCompact;
+  const touch = vp.isTouch;
+  // Type held at arm's length: never below what can be read there
+  const t = (v: number, floor = 11): number => (touch ? Math.max(floor, n(v)) : n(v));
 
   const stats = SaveService.get().player.stats;
   const stars = stats.lessonStars ?? {};
@@ -46,10 +49,10 @@ export function FlightSchoolScreen(): React.ReactElement {
             <span style={{ fontSize: n(compact ? 15 : 19), fontWeight: 'bold', color: AMBER, letterSpacing: 3 }}>FLIGHT SCHOOL</span>
             <button onClick={close} style={{
               background: 'none', border: '1px solid #3a2f1a', color: ASH, cursor: 'pointer',
-              fontFamily: 'monospace', fontSize: n(12), padding: `${n(4)}px ${n(10)}px`, borderRadius: 3, minHeight: 32,
+              fontFamily: 'monospace', fontSize: t(12, 13), padding: `${n(4)}px ${n(touch ? 16 : 10)}px`, borderRadius: 3, minHeight: touch ? 44 : 32,
             }}>Close ✕</button>
           </div>
-          <div style={{ marginTop: n(6), fontSize: n(compact ? 10.5 : 12), color: done ? GREEN : BONE }}>
+          <div style={{ marginTop: n(6), fontSize: t(compact ? 10.5 : 12, 12), color: done ? GREEN : BONE }}>
             {done
               ? 'Contracts are open. Fly any lesson again to improve your stars.'
               : `${passed} of ${lessons.length} lessons passed — pass every one to fly contracts.`}
@@ -87,19 +90,19 @@ export function FlightSchoolScreen(): React.ReactElement {
                 }}>{s > 0 ? '✓' : l.n}</span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'flex', alignItems: 'baseline', gap: n(10), flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: n(compact ? 12.5 : 15), fontWeight: 'bold', color: open ? BONE : ASH }}>{l.title}</span>
-                    <span aria-label={`${s} of 3 stars`} style={{ fontSize: n(compact ? 12 : 14), letterSpacing: 2 }}>
+                    <span style={{ fontSize: t(compact ? 12.5 : 15, 14), fontWeight: 'bold', color: open ? BONE : ASH }}>{l.title}</span>
+                    <span aria-label={`${s} of 3 stars`} style={{ fontSize: t(compact ? 12 : 14, 14), letterSpacing: 2 }}>
                       {[0, 1, 2].map(i => <span key={i} style={{ color: i < s ? AMBER : DIM }}>★</span>)}
                     </span>
                   </span>
-                  <span style={{ display: 'block', marginTop: n(2), fontSize: n(compact ? 10 : 11.5), color: ASH, lineHeight: 1.35 }}>
+                  <span style={{ display: 'block', marginTop: n(2), fontSize: t(compact ? 10 : 11.5, 12), color: touch ? '#a89870' : ASH, lineHeight: 1.35 }}>
                     {open ? l.blurb : `🔒 Pass lesson ${l.n - 1} first`}
                   </span>
                 </span>
                 {open && (
                   <button onClick={() => play(l.id)} style={{
                     flexShrink: 0, cursor: 'pointer', fontFamily: 'monospace', fontWeight: 'bold',
-                    fontSize: n(compact ? 11.5 : 13), minHeight: 38, padding: `0 ${n(14)}px`, borderRadius: 3,
+                    fontSize: t(compact ? 11.5 : 13, 14), minHeight: touch ? 46 : 38, padding: `0 ${n(touch ? 18 : 14)}px`, borderRadius: 3,
                     color: isNext ? '#1a1206' : AMBER,
                     background: isNext ? AMBER : 'transparent',
                     border: `1px solid ${isNext ? AMBER : '#6b5624'}`,

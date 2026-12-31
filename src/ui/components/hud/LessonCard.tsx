@@ -18,11 +18,8 @@ const ASH = '#8a7a5a';
 const GREEN = '#9fe8b0';
 const ETCH = '0 1px 0 rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)';
 
-export function LessonCard({ view, scale, compact, touch }: {
-  view: LessonView; scale: number; compact: boolean; touch: boolean;
-}): React.ReactElement {
-  const n = (v: number): number => Math.round(v * scale);
-  // The goal just finished, held on screen for a beat
+/** The goal just finished, held on screen for a beat. */
+export function useTicked(view: LessonView): string | null {
   const [ticked, setTicked] = useState<string | null>(null);
   useEffect(() => {
     if (!view.justDone) return;
@@ -30,12 +27,20 @@ export function LessonCard({ view, scale, compact, touch }: {
     const t = setTimeout(() => setTicked(null), 1400);
     return () => clearTimeout(t);
   }, [view.justDone, view.step]);
+  return ticked;
+}
+
+export function LessonCard({ view, scale, compact }: {
+  view: LessonView; scale: number; compact: boolean;
+}): React.ReactElement {
+  const n = (v: number): number => Math.round(v * scale);
+  const ticked = useTicked(view);
 
   return (
     <div style={{
       position: 'absolute',
       ...(compact
-        ? { top: `calc(${n(6)}px + env(safe-area-inset-top, 0px))`, left: '38%', width: touch ? '48%' : '58%' }
+        ? { top: `calc(${n(6)}px + env(safe-area-inset-top, 0px))`, left: '38%', width: '58%' }
         : { top: `calc(${n(14)}px + env(safe-area-inset-top, 0px))`, right: `calc(${n(16)}px + env(safe-area-inset-right, 0px))`, width: 'min(440px, 36%)' }),
       pointerEvents: 'none', zIndex: 260, fontFamily: 'monospace', textShadow: ETCH,
     }}>
@@ -63,7 +68,7 @@ export function LessonCard({ view, scale, compact, touch }: {
             style={{
               pointerEvents: 'auto', background: 'none', border: 'none', cursor: 'pointer',
               color: ASH, fontFamily: 'monospace', fontSize: n(compact ? 9 : 10), letterSpacing: 1,
-              padding: `${n(2)}px 0 ${n(2)}px ${n(4)}px`, minHeight: touch ? 28 : undefined,
+              padding: `${n(2)}px 0 ${n(2)}px ${n(4)}px`,
             }}
           >Quit</button>
         </div>

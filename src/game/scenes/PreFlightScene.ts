@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { SaveService } from '../../services/SaveService';
 import { EventBus } from '../utils/EventBus';
 import { fadeIn, fadeToScene } from '../utils/transitions';
+import { isTouchDevice } from '../utils/device';
 import type { SettlementDefinition, SettlementState, Contract } from '../../types';
 
 interface PreFlightSceneData {
@@ -28,29 +29,40 @@ export class PreFlightScene extends Phaser.Scene {
     const { width, height } = this.cameras.main;
     const cx = width / 2;
 
-    // Header
-    this.add.text(cx, 24, this.settlement.name.toUpperCase(), {
-      fontSize: '28px', color: '#ffd080', fontFamily: 'monospace', fontStyle: 'bold',
-    }).setOrigin(0.5, 0);
+    // Header. A phone gives the whole height to the panel, which names the
+    // place itself
+    const touch = isTouchDevice();
+    if (!touch) {
+      this.add.text(cx, 24, this.settlement.name.toUpperCase(), {
+        fontSize: '28px', color: '#ffd080', fontFamily: 'monospace', fontStyle: 'bold',
+      }).setOrigin(0.5, 0);
 
-    const faction = window.gameData.factions.find(f => f.id === this.settlement.factionId);
-    this.add.text(cx, 60, `${faction?.name ?? '—'} Territory`, {
-      fontSize: '14px', color: '#8a7a5a', fontFamily: 'monospace',
-    }).setOrigin(0.5, 0);
+      const faction = window.gameData.factions.find(f => f.id === this.settlement.factionId);
+      this.add.text(cx, 60, `${faction?.name ?? '—'} Territory`, {
+        fontSize: '14px', color: '#8a7a5a', fontFamily: 'monospace',
+      }).setOrigin(0.5, 0);
+    }
 
     // Tabs: Contracts | Refuel | Market
     // For MVP, we drive React UI for contracts and market;
     // Phaser shows the scene shell and "Fly" button.
     // React overlays the actual interactive panels on top.
-    this.add.text(24, height - 40, '← Back to Map', {
-      fontSize: '16px', color: '#8a7a5a', fontFamily: 'monospace',
-    }).setInteractive({ useHandCursor: true })
-      .on('pointerover', function(this: Phaser.GameObjects.Text) { this.setStyle({ color: '#e8d5b7' }); })
-      .on('pointerout',  function(this: Phaser.GameObjects.Text) { this.setStyle({ color: '#8a7a5a' }); })
-      .on('pointerdown', () => {
-        EventBus.emit('scene:return-to-map');
-        fadeToScene(this, 'MapScene');
-      });
+    const back = (): void => {
+      EventBus.emit('scene:return-to-map');
+      fadeToScene(this, 'MapScene');
+    };
+    // On a phone it is a proper button in the panel's own top bar: down here it
+    // was ten pixels tall, in the corner where the notch is
+    const off = EventBus.on('ui:leave-preflight', back);
+    this.events.once('shutdown', off);
+    if (!touch) {
+      this.add.text(24, height - 40, '← Back to Map', {
+        fontSize: '16px', color: '#8a7a5a', fontFamily: 'monospace',
+      }).setInteractive({ useHandCursor: true })
+        .on('pointerover', function(this: Phaser.GameObjects.Text) { this.setStyle({ color: '#e8d5b7' }); })
+        .on('pointerout',  function(this: Phaser.GameObjects.Text) { this.setStyle({ color: '#8a7a5a' }); })
+        .on('pointerdown', back);
+    }
 
     // "Fly" button — enabled only when a contract is active
     this.wireDeparture();
